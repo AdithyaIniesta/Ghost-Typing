@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="blueprint">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Type</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div id="problem" role="alert" hidden>
+  <span id="problem-text"></span>
+  <button id="problem-retry" type="button" hidden>Try again</button>
+  <button id="problem-close" type="button">Dismiss</button>
+</div>
+
+<!-- Start screen -->
+<main id="home" class="sheet" hidden>
+  <h1 id="demo" aria-label="Type over the ghost"></h1>
+  <p class="lead">Open a Jupyter notebook and type over its code, cell by cell. Your copy is saved beside the original.</p>
+  <button id="browse" class="primary large" type="button">Choose a notebook</button>
+  <form id="path-form">
+    <label for="path">Or paste its location</label>
+    <div class="path-row">
+      <input id="path" type="text" autocomplete="off" spellcheck="false" placeholder="C:\Notebooks\slam.ipynb">
+      <button type="submit">Open</button>
+    </div>
+  </form>
+  <section id="recent" hidden>
+    <h2>Recent notebooks</h2>
+    <ul id="recent-list"></ul>
+  </section>
+  <button id="sample" class="link" type="button" hidden>Try the sample notebook</button>
+</main>
+
+<!-- Earlier work found -->
+<main id="choice" class="sheet" hidden>
+  <h1 id="choice-title"></h1>
+  <p class="lead" id="choice-text"></p>
+  <div class="buttons">
+    <button id="choice-resume" class="primary large" type="button">Continue typing</button>
+    <button id="choice-fresh" class="large" type="button">Start over</button>
+    <button id="choice-back" class="large" type="button">Choose another notebook</button>
+  </div>
+</main>
+
+<!-- Typing -->
+<div id="typing" hidden>
+  <nav id="map" aria-label="Code cells">
+    <p id="map-name"></p>
+    <ol id="map-cells"></ol>
+  </nav>
+  <main id="desk">
+    <div id="scroll">
+      <div id="notes"></div>
+      <div id="code" aria-label="Code to type"></div>
+    </div>
+    <textarea id="keys" aria-label="Type the code here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    <p id="toast" role="status"></p>
+  </main>
+  <footer id="status">
+    <span id="stat-cell">Code Cell 0/0</span>
+    <span><b id="stat-wpm">0</b> WPM</span>
+    <span><b id="stat-accuracy">100%</b> accuracy</span>
+    <span id="stat-hint" aria-live="polite"></span>
+    <span class="gap"></span>
+    <button id="settings-open" type="button">Settings</button>
+    <button id="skip" type="button">Skip cell <kbd>Ctrl+S</kbd></button>
+    <button id="quit" type="button">Save and quit <kbd>Ctrl+Q</kbd></button>
+  </footer>
+</div>
+
+<!-- Finished -->
+<main id="finished" class="sheet" hidden>
+  <h1 id="finished-title"></h1>
+  <p class="lead" id="finished-text"></p>
+  <dl id="finished-stats"></dl>
+  <div class="buttons">
+    <button id="reveal" class="primary large" type="button">Show the file</button>
+    <button id="another" class="large" type="button">Open another notebook</button>
+    <button id="type-skipped" class="large" type="button" hidden>Type the skipped cells</button>
+  </div>
+</main>
+
+<!-- Program ended -->
+<main id="ended" class="sheet" hidden>
+  <h1 id="ended-title"></h1>
+  <p class="lead" id="ended-text"></p>
+</main>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <label>Theme
+      <select id="set-theme">
+        <option value="blueprint">Blueprint (dark)</option>
+        <option value="film">Drafting film (light)</option>
+      </select>
+    </label>
+    <label>Typed code
+      <select id="set-ink">
+        <option value="green">Green</option>
+        <option value="syntax">Syntax colours</option>
+      </select>
+    </label>
+    <label>When I hit a wrong key
+      <select id="set-typo">
+        <option value="backspace">Show it until I press Backspace</option>
+        <option value="reject">Flash and ignore it</option>
+      </select>
+    </label>
+    <label>Code size
+      <input id="set-size" type="range" min="16" max="36" step="2">
+    </label>
+    <button class="primary" type="submit">Done</button>
+  </form>
+</dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>

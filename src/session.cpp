@@ -1,0 +1,246 @@
+#include "session.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+#include <system_error>
+
+namespace fs = std::filesystem;
+using nlohmann::json;
+
+namespace {
+
+// FNV-1a: only used to notice that a notebook changed between sessions.
+std::string fingerprint(const std::string& text) {
+  std::uint64_t hash = 14695981039346656037ull;
+  for (unsigned char byte : text) {
+    hash ^= byte;
+    hash *= 1099511628211ull;
+  }
+  return std::to_string(hash) + "-" + std::to_string(text.size());
+}
+
+bool blank(const std::string& text) {
+  return text.find_first_not_of(" \t\n\r") == std::string::npos;
+}
+
+const char* name_of(Session::Status status) {
+  switch (status) {
+    case Session::Status::typed: return "typed";
+    case Session::Status::skipped: return "skipped";
+    default: return "pending";
+  }
+}
+
+}  // namespace
+
+Store::Store(fs::path folder) : folder_(std::move(folder)) {}
+
+json Store::read(const char* name) const {
+  try {
+    json value = json::parse(read_file(folder_ / name));
+    if (value.is_object()) return value;
+  } catch (const std::exception&) {
+    // Missing or damaged: start with nothing. Notebooks are never stored here.
+  }
+  return json::object();
+}
+
+void Store::write(const char* name, const json& value) const {
+  std::error_code ignored;
+  fs::create_directories(folder_, ignored);
+  write_file_atomically(folder_ / name, value.dump(1));
+}
+
+json Store::settings() const { return read("settings.json"); }
+void Store::save_settings(const json& settings) { write("settings.json", settings); }
+
+std::vector<std::string> Store::recent() const {
+  std::vector<std::string> paths;
+  const json file = read("recent.json");
+  if (file.contains("notebooks") && file["notebooks"].is_array())
+    for (const json& entry : file["notebooks"])
+      if (entry.is_string()) paths.push_back(entry.get<std::string>());
+  return paths;
+}
+
+void Store::add_recent(const fs::path& input) {
+  const std::string added = input.u8string();
+  std::vector<std::string> paths = recent();
+  paths.erase(std::remove(paths.begin(), paths.end(), added), paths.end());
+  paths.insert(paths.begin(), added);
+  if (paths.size() > 6) paths.resize(6);
+  write("recent.json", json{{"notebooks", paths}});
+}
+
+json Store::session(const fs::path& output) const {
+  const json all = read("sessions.json");
+  const std::string key = output.u8string();
+  return all.contains(key) && all[key].is_object() ? all[key] : json::object();
+}
+
+void Store::save_session(const fs::path& output, const json& record) {
+  json all = read("sessions.json");
+  all[output.u8string()] = record;
+  write("sessions.json", all);
+}
+
+fs::path Session::default_output(const fs::path& input) {
+  fs::path name = input.stem();
+  name += "_typed.ipynb";
+  return input.parent_path() / name;
+}
+
+Session::Session(fs::path input, fs::path output, Store& store)
+    : input_(fs::absolute(input).lexically_normal()),
+      output_(fs::absolute(output).lexically_normal()),
+      store_(store),
+      original_(Notebook::load(input_)),
+      working_(original_) {
+  std::error_code error;
+  if (input_ == output_ || fs::equivalent(input_, output_, error))
+    throw std::runtime_error("The output must be a different file from the notebook you're typing");
+  if (fs::is_directory(output_, error))
+    throw std::runtime_error(output_.u8string() + " is a folder. Give a file name ending in .ipynb");
+  if (!fs::is_directory(output_.parent_path(), error))
+    throw std::runtime_error("There is no folder at " + output_.parent_path().u8string());
+
+  input_hash_ = fingerprint(read_file(input_));
+  for (std::size_t i = 0; i < original_.cell_count(); ++i)
+    if (original_.cell_type(i) == "code" && !blank(original_.source(i))) status_[i] = Status::pending;
+  if (status_.empty()) throw std::runtime_error("This notebook has no code cells to type");
+
+  const json record = store_.session(output_);
+  if (output_exists() && record.value("input_hash", "") == input_hash_ && record.contains("cells")) {
+    for (const auto& item : record["cells"].items())
+      if (item.value() == "typed") ++resumable_done_;
+    const bool has_position = record.contains("positions") && !record["positions"].empty();
+    resumable_ = resumable_done_ < status_.size() && (!record["cells"].empty() || has_position);
+  }
+}
+
+bool Session::output_exists() const {
+  std::error_code error;
+  return fs::exists(output_, error);
+}
+
+void Session::start_over() {
+  working_ = original_;
+  for (auto& entry : status_) entry.second = Status::pending;
+  positions_.clear();
+  totals_ = Totals{};
+}
+
+void Session::resume() {
+  start_over();
+  const json record = store_.session(output_);
+  if (record.contains("cells") && record["cells"].is_object()) {
+    for (const auto& item : record["cells"].items()) {
+      const std::size_t cell = std::stoul(item.key());
+      if (!status_.count(cell)) continue;
+      if (item.value() == "typed") {
+        status_[cell] = Status::typed;
+        working_.set_typed_source(cell, original_.source(cell));
+      } else {
+        status_[cell] = Status::skipped;
+      }
+    }
+  }
+  if (record.contains("positions") && record["positions"].is_object())
+    for (const auto& item : record["positions"].items())
+      if (item.value().is_number_integer()) positions_[std::stoul(item.key())] = item.value().get<std::int64_t>();
+  if (record.contains("totals") && record["totals"].is_object()) {
+    const json& totals = record["totals"];
+    totals_.keys = totals.value("keys", std::int64_t{0});
+    totals_.errors = totals.value("errors", std::int64_t{0});
+    totals_.characters = totals.value("characters", std::int64_t{0});
+    totals_.milliseconds = totals.value("milliseconds", std::int64_t{0});
+  }
+}
+
+void Session::require_code_cell(std::size_t cell) const {
+  if (!status_.count(cell)) throw std::runtime_error("That cell isn't a code cell");
+}
+
+void Session::add(const Totals& added) {
+  totals_.keys += std::max<std::int64_t>(0, added.keys);
+  totals_.errors += std::max<std::int64_t>(0, added.errors);
+  totals_.characters += std::max<std::int64_t>(0, added.characters);
+  totals_.milliseconds += std::max<std::int64_t>(0, added.milliseconds);
+}
+
+void Session::complete(std::size_t cell, const std::string& typed, const Totals& added) {
+  require_code_cell(cell);
+  if (typed != original_.source(cell))
+    throw std::runtime_error("The typed code doesn't match this cell yet");
+  // Save before recording the cell as done, so a failed save can be retried.
+  Notebook next = working_;
+  next.set_typed_source(cell, typed);
+  next.save(output_);
+  working_ = std::move(next);
+  status_[cell] = Status::typed;
+  positions_.erase(cell);
+  add(added);
+  save_progress();
+}
+
+void Session::skip(std::size_t cell) {
+  require_code_cell(cell);
+  working_.save(output_);
+  if (status_[cell] != Status::typed) status_[cell] = Status::skipped;
+  positions_.erase(cell);
+  save_progress();
+}
+
+void Session::set_position(std::size_t cell, std::int64_t position, const Totals& added) {
+  require_code_cell(cell);
+  if (status_[cell] == Status::typed) return;
+  if (position > 0) positions_[cell] = position;
+  else positions_.erase(cell);
+  add(added);
+}
+
+void Session::save() {
+  working_.save(output_);
+  save_progress();
+}
+
+void Session::save_progress() {
+  json cells = json::object();
+  for (const auto& entry : status_)
+    if (entry.second != Status::pending) cells[std::to_string(entry.first)] = name_of(entry.second);
+  json positions = json::object();
+  for (const auto& entry : positions_) positions[std::to_string(entry.first)] = entry.second;
+  store_.save_session(output_, json{{"input_hash", input_hash_},
+                                    {"cells", cells},
+                                    {"positions", positions},
+                                    {"totals",
+                                     {{"keys", totals_.keys},
+                                      {"errors", totals_.errors},
+                                      {"characters", totals_.characters},
+                                      {"milliseconds", totals_.milliseconds}}}});
+}
+
+json Session::describe() const {
+  json cells = json::array();
+  for (std::size_t i = 0; i < original_.cell_count(); ++i) {
+    json cell{{"index", i}, {"type", original_.cell_type(i)}, {"source", original_.source(i)}};
+    const auto status = status_.find(i);
+    if (status != status_.end()) {
+      cell["status"] = name_of(status->second);
+      const auto position = positions_.find(i);
+      cell["position"] = position == positions_.end() ? 0 : position->second;
+    }
+    cells.push_back(cell);
+  }
+  return json{{"input", input_.u8string()},
+              {"output", output_.u8string()},
+              {"name", input_.filename().u8string()},
+              {"outputName", output_.filename().u8string()},
+              {"language", original_.language()},
+              {"cells", cells},
+              {"totals",
+               {{"keys", totals_.keys},
+                {"errors", totals_.errors},
+                {"characters", totals_.characters},
+                {"milliseconds", totals_.milliseconds}}}};
+}
