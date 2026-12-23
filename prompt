@@ -1,0 +1,35 @@
+Build a complete, self-contained C++17 CLI application for Windows that lets me "ghost type" code from a Jupyter Notebook (`.ipynb`) and saves the completed session to a duplicate `.ipynb` file.
+
+### Core Requirements
+1. **CLI Interface:** Accept an input file path and optional output file path via command-line arguments: `ghost_type.exe <input.ipynb> [output.ipynb]` (default output to `<input>_typed.ipynb`).
+2. **Notebook Parsing & Serialization:**
+   - Use `nlohmann/json` (include `CMakeLists.txt` with `FetchContent` so it compiles out of the box with zero manual dependency setup).
+   - Parse the `.ipynb` JSON structure. Preserve all non-code cells (e.g., `markdown`), notebook metadata, and kernel specs intact.
+   - Extract `"source"` arrays from `"code"` cells. Handle both array-of-strings and single-string `"source"` formats safely.
+3. **Windows-Native Ghost-Typing Terminal UI:**
+   - Target **Windows 10/11**. Use the native Win32 Console API (`<windows.h>`, `_getch()`, and `ENABLE_VIRTUAL_TERMINAL_PROCESSING` for ANSI colors) or `FTXUI` via `FetchContent` so it compiles cleanly on MSVC and MinGW without POSIX/Unix header errors.
+   - Display the current code cell's target code in dim gray ("ghost text").
+   - Highlight correctly typed characters in green/bright white, and highlight typos in red (require backspace to fix typos before advancing).
+   - Show a top/bottom status bar with: current cell progress (e.g., `Code Cell 2/8`), live WPM, and accuracy percentage.
+4. **Developer-Friendly Typing Ergonomics:**
+   - **Auto-indentation:** When pressing `Enter` on a newline, automatically advance the cursor past leading spaces/tabs on the next line so I don't waste time typing indentation.
+   - **Tab handling:** Map the `Tab` key to 4 spaces if the target expects spaces.
+   - **Skip / Quit shortcuts:** Allow `Ctrl+S` to skip the current cell (copying the original source) and `Ctrl+Q` to save current progress and quit early.
+5. **Output Generation:**
+   - Save the newly typed code back into the `"source"` field of the duplicate JSON as a properly formatted array of newline-terminated strings (`\n`).
+   - Clear `"outputs"` (`[]`) and reset `"execution_count"` to `null` for typed code cells so the duplicate notebook opens cleanly.
+   - Auto-save the output `.ipynb` file after every completed cell so progress isn't lost on early exit.
+6. **Windows Build & Install Batch Script (`install.bat`):**
+   - Provide a complete `install.bat` script for Windows that:
+     - Checks if `cmake` and a C++ compiler (MSVC `cl` or MinGW `g++`) are available, printing clear instructions if missing.
+     - Configures and builds the project in `Release` mode inside a `build\` folder.
+     - Copies `ghost_type.exe` into a local install folder (e.g., `%LOCALAPPDATA%\ghost_type\`) and optionally adds it to the user `PATH` (via `setx`) so `ghost_type` can be run from any terminal or folder.
+     - Pauses on completion or error so the user can read the output if double-clicked in File Explorer.
+
+### Deliverables
+Provide:
+1. Full directory structure.
+2. Complete `CMakeLists.txt`.
+3. Complete `install.bat` script.
+4. Complete, modular C++ source files (`.hpp` / `.cpp`) with zero placeholders or `// TODO` stubs.
+5. Exact usage instructions.
