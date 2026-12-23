@@ -18,20 +18,20 @@
 <!-- Start screen -->
 <main id="home" class="sheet" hidden>
   <h1 id="demo" aria-label="Type over the ghost"></h1>
-  <p class="lead">Open a Jupyter notebook and type over its text and code, cell by cell. What you type is saved in a new file.</p>
-  <button id="browse" class="primary large" type="button">Choose a notebook</button>
+  <p class="lead" data-word="lead"></p>
+  <button id="browse" class="primary large" type="button" data-word="browse"></button>
   <form id="path-form">
     <label for="path">Or paste its location</label>
     <div class="path-row">
-      <input id="path" type="text" autocomplete="off" spellcheck="false" placeholder="C:\Notebooks\slam.ipynb">
+      <input id="path" type="text" autocomplete="off" spellcheck="false">
       <button type="submit">Open</button>
     </div>
   </form>
   <section id="recent" hidden>
-    <h2>Recent notebooks</h2>
+    <h2 data-word="recent"></h2>
     <ul id="recent-list"></ul>
   </section>
-  <button id="sample" class="link" type="button" hidden>Try the sample notebook</button>
+  <button id="sample" class="link" type="button" hidden data-word="sample"></button>
 </main>
 
 <!-- Earlier work found -->
@@ -41,26 +41,26 @@
   <p class="location" id="choice-location"></p>
   <div class="buttons">
     <button id="choice-resume" class="primary large" type="button">Continue typing</button>
-    <button id="choice-fresh" class="large" type="button">Create a new file</button>
-    <button id="choice-back" class="large" type="button">Choose another notebook</button>
+    <button id="choice-fresh" class="large" type="button" data-word="createNew"></button>
+    <button id="choice-back" class="large" type="button" data-word="another"></button>
   </div>
 </main>
 
 <!-- A new file for the typing -->
 <main id="create" class="sheet" hidden>
-  <h1>Create a file for your typing</h1>
+  <h1 data-word="createTitle"></h1>
   <p class="lead" id="create-text"></p>
   <form id="create-form">
-    <label for="create-name">File name</label>
+    <label for="create-name" data-word="createName"></label>
     <input id="create-name" type="text" autocomplete="off" spellcheck="false">
-    <label for="create-folder">Folder</label>
+    <label for="create-folder" data-word="createFolder"></label>
     <div class="path-row">
       <input id="create-folder" type="text" autocomplete="off" spellcheck="false">
       <button id="create-browse" type="button">Choose a place</button>
     </div>
     <div class="buttons">
-      <button class="primary large" type="submit">Create file</button>
-      <button id="create-back" class="large" type="button">Choose another notebook</button>
+      <button class="primary large" type="submit" data-word="createButton"></button>
+      <button id="create-back" class="large" type="button" data-word="another"></button>
     </div>
   </form>
 </main>
@@ -69,6 +69,7 @@
 <div id="typing" hidden>
   <nav id="map" aria-label="Cells">
     <p id="map-name"></p>
+    <div id="groups" hidden></div>
     <ol id="map-cells"></ol>
   </nav>
   <main id="desk">
@@ -85,23 +86,28 @@
     <span><b id="stat-accuracy">100%</b> accuracy</span>
     <span id="stat-hint" aria-live="polite"></span>
     <span class="gap"></span>
+    <span id="extra-buttons"></span>
     <button id="settings-open" type="button">Settings</button>
-    <button id="save" type="button">Save</button>
-    <button id="skip" type="button">Skip cell <kbd>Ctrl+S</kbd></button>
+    <button id="save" type="button">Save <kbd>Ctrl+S</kbd></button>
+    <button id="skip" type="button"><span data-word="skip"></span> <kbd>Ctrl+K</kbd></button>
     <button id="quit" type="button">Save and quit <kbd>Ctrl+Q</kbd></button>
   </footer>
 </div>
+
+<!-- Screens and buttons of one program only -->
+<div id="extra-screens"></div>
 
 <!-- Finished -->
 <main id="finished" class="sheet" hidden>
   <h1 id="finished-title"></h1>
   <p class="lead" id="finished-text"></p>
   <p class="location" id="finished-location"></p>
+  <p class="tip" data-word="reload"></p>
   <dl id="finished-stats"></dl>
   <div class="buttons">
     <button id="reveal" class="primary large" type="button">Show the file</button>
-    <button id="another" class="large" type="button">Open another notebook</button>
-    <button id="type-skipped" class="large" type="button" hidden>Type the skipped cells</button>
+    <button id="another" class="large" type="button" data-word="openAnother"></button>
+    <button id="type-skipped" class="large" type="button" hidden data-word="typeSkipped"></button>
   </div>
 </main>
 
@@ -110,6 +116,7 @@
   <h1 id="ended-title"></h1>
   <p class="lead" id="ended-text"></p>
   <p class="location" id="ended-location"></p>
+  <p class="tip" id="ended-tip" data-word="reload"></p>
   <button id="ended-close" class="primary large" type="button">Close window</button>
 </main>
 
@@ -118,6 +125,7 @@
     <h2>Saved</h2>
     <p class="location" id="saved-location"></p>
     <p id="saved-text"></p>
+    <p class="tip" data-word="reload"></p>
     <div class="buttons">
       <button class="primary" type="submit">Keep typing</button>
       <button id="saved-reveal" type="button">Show the file</button>
@@ -134,13 +142,7 @@
         <option value="film">Drafting film (light)</option>
       </select>
     </label>
-    <label>What I type
-      <select id="set-scope">
-        <option value="all">Markdown and code</option>
-        <option value="code">Code only</option>
-        <option value="markdown">Markdown only</option>
-      </select>
-    </label>
+    <div id="extra-settings"></div>
     <label>Typed text
       <select id="set-ink">
         <option value="green">Green</option>
@@ -166,6 +168,7 @@
   </form>
 </dialog>
 
+<script src="/typing.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

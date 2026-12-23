@@ -2,10 +2,32 @@
 
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("t") || "";
-const screens = ["home", "choice", "create", "typing", "finished", "ended"];
+const screens = ["home", "choice", "create", "typing", "finished", "ended"]; // programs may add their own
 const PAUSE_LIMIT = 5000; // longer gaps between keys count as reading, not typing
 
-const defaults = { theme: "blueprint", ink: "green", line: "auto", typo: "backspace", scope: "all", size: 24 };
+/**
+ * What one program does differently. app.js fills this in, then calls start().
+ * A "cell" is one stretch of typing: a notebook cell, or a part of a file or chapter.
+ */
+const app = {
+  title: "Ghost Type",
+  words: {},                                        // texts for data-word="..." in index.html
+  settings: [],                                     // {key, label, options: [[value, text], ...]}
+  screens: {},                                      // name -> function(data), for extra screens
+  cellName: (cell) => `Cell ${cell.number}`,        // in the bar at the bottom
+  mapMark: () => "",                                // after the number in the map
+  mapClass: () => "",
+  notes: () => [],                                  // elements shown above the text
+  classify: () => [],                               // syntax colour of every character
+  accepts: (letter, wanted) => letter === wanted,   // may a key stand for this character?
+  isFilledIn: (letter) => letter < " " || letter > "~", // characters no keyboard has
+  filterCells: (cells) => cells,
+  opened: () => {},                                 // a cell was opened
+  moved: () => {},                                  // the cursor moved
+  relayout: [],                                     // settings that change what is typed
+};
+
+const defaults = { theme: "blueprint", ink: "green", line: "auto", typo: "backspace", size: 24 };
 let settings = { ...defaults };
 let session = null;   // what the program told us about the notebook
 let typingCells = [];   // only the cells that are typed
@@ -16,6 +38,7 @@ let closed = false;   // the program has ended
 /* ---------- Talking to the program ---------- */
 
 async function call(name, body = {}) {
+  if (session && session.group !== undefined && body.group === undefined) body = { ...body, group: session.group };
   let response;
   try {
     response = await fetch("/api/" + name, {
@@ -68,11 +91,12 @@ function apply(state) {
   if (state.screen === "typing") startTyping(state.session);
   else if (state.screen === "choice") showChoice(state.choice);
   else if (state.screen === "create") showCreate(state.create);
+  else if (app.screens[state.screen]) app.screens[state.screen](state[state.screen]);
   else showHome(state);
 }
 
 function showHome(state) {
-  document.title = "Ghost Type";
+  document.title = app.title;
   const list = $("recent-list");
   list.replaceChildren(...state.recent.map((path) => {
     const button = document.createElement("button");
@@ -115,19 +139,20 @@ function openNotebook(path) {
 
 function showChoice(choice) {
   $("choice-title").textContent = choice.name;
-  $("choice-text").textContent = `You've finished ${choice.done} of ${choice.total} cells. Continue in the same file, or create a new one.`;
+  $("choice-text").textContent = choice.text;
   drawLocation($("choice-location"), choice);
   show("choice");
   $("choice-resume").focus();
 }
 
 function showCreate(file) {
-  $("create-text").textContent = `It will hold only what you type from ${file.name}, and it's saved after every cell.`;
+  $("create-text").textContent = app.createText(file);
   $("create-name").value = file.outputName;
   $("create-folder").value = file.outputFolder;
   show("create");
   $("create-name").focus();
-  $("create-name").setSelectionRange(0, file.outputName.length - ".ipynb".length);
+  const dot = file.outputName.lastIndexOf(".");
+  $("create-name").setSelectionRange(0, app.outputHasEnding && dot > 0 ? dot : file.outputName.length);
 }
 
 const createdFile = () => ({ name: $("create-name").value.trim(), folder: $("create-folder").value.trim() });
@@ -140,17 +165,16 @@ const goHome = () => attempt(async () => apply(await call("home")));
 
 function startTyping(opened) {
   session = opened;
-  const typable = opened.cells.filter((cell) => cell.status);
-  typingCells = opened.scope === "all" ? typable : typable.filter((cell) => cell.type === opened.scope);
+  typingCells = app.filterCells(opened.cells.filter((cell) => cell.status), opened);
   typingCells.forEach((cell, i) => { cell.number = i + 1; });
-  document.title = `${opened.name} - Ghost Type`;
+  document.title = `${opened.name} - ${app.title}`;
   $("map-name").textContent = opened.name;
   $("map-cells").replaceChildren(...typingCells.map((cell) => {
     const button = document.createElement("button");
     const number = document.createElement("span");
     button.type = "button";
     number.className = "number";
-    number.textContent = cell.type === "markdown" ? `${cell.number}\u00B6` : cell.number;
+    number.textContent = cell.number + app.mapMark(cell);
     button.append(number);
     cell.bars = cell.source.split("\n").map((line) => {
       const bar = document.createElement("i");
@@ -168,16 +192,18 @@ function startTyping(opened) {
     return item;
   }));
   typingCells.forEach(drawMapCell);
+  drawGroups();
   show("typing");
+  if (opened.notice) toast(opened.notice);
   const next = typingCells.find((cell) => cell.status === "pending");
   if (next) openCell(next); else showFinished();
 }
 
 function drawMapCell(cell) {
   const active = current && current.cell === cell;
-  cell.button.className = [cell.status, cell.type, active ? "current" : ""].join(" ").trim();
+  cell.button.className = [cell.status, app.mapClass(cell), active ? "current" : ""].join(" ").trim();
   cell.button.disabled = cell.status === "typed";
-  cell.button.setAttribute("aria-label", `${typeName(cell)} cell ${cell.number}, ${cell.status === "pending" ? "not typed yet" : cell.status}`);
+  cell.button.setAttribute("aria-label", `${app.cellName(cell)}, ${cell.status === "pending" ? "not typed yet" : cell.status}`);
   const done = cell.status === "typed" ? cell.bars.length : active ? current.line : cell.linesDone || 0;
   cell.bars.forEach((bar, i) => { bar.className = i < done ? "on" : ""; });
 }
@@ -185,8 +211,7 @@ function drawMapCell(cell) {
 /* ---------- One cell ---------- */
 
 const isBlank = (letter) => letter === " " || letter === "\t";
-// Letters a normal keyboard can't produce are filled in.
-const isUntypable = (letter) => letter !== "\n" && letter !== "\t" && (letter < " " || letter > "~");
+const isUntypable = (letter) => letter !== "\n" && letter !== "\t" && app.isFilledIn(letter);
 
 /** Pictures pasted into text are thousands of random letters: 1 = filled in, 2 = the first of them. */
 function pictureData(text) {
@@ -195,6 +220,13 @@ function pictureData(text) {
     marks.fill(1, match.index, match.index + match[0].length);
     marks[match.index] = 2;
   }
+  return marks;
+}
+
+/** Unchanged lines of an edited cell: typed earlier, so filled in now. */
+function givenLetters(cell) {
+  const marks = new Uint8Array(cell.source.length);
+  for (const [start, end] of cell.given || []) marks.fill(1, start, end);
   return marks;
 }
 
@@ -212,7 +244,8 @@ function openCell(cell) {
     line: 0,
     wrong: null,           // the wrong key waiting for Backspace
     filled: new Uint8Array(cell.source.length), // 1 = indentation etc. filled in for you
-    given: pictureData(cell.source),
+    pictures: pictureData(cell.source),
+    given: givenLetters(cell),
     characters: 0,
     keys: 0,
     errors: 0,
@@ -233,49 +266,21 @@ function openCell(cell) {
     fillForward();
   }
   $("scroll").scrollTop = 0;
+  app.opened(cell);
   drawCursor();
   drawStatus();
   drawMapCell(cell);
   cell.button.scrollIntoView({ block: "nearest" });
   focusKeys();
+  // Nothing in it can be typed, for example only emoji: it is already done.
+  if (current.text.slice(current.at).trim() === "") setTimeout(() => { if (current && current.cell === cell) finishCell(); }, 0);
 }
 
-const typeName = (cell) => (cell.type === "markdown" ? "Markdown" : "Code");
-
-/** The text just above a code cell, for context. */
-function drawNotes(cell) {
-  const all = session.cells;
-  let from = cell.index;
-  if (cell.type === "code") while (from > 0 && all[from - 1].type !== "code") from -= 1;
-  const parts = [];
-  for (const note of all.slice(from, cell.index)) {
-    if (note.type !== "markdown") continue;
-    let paragraph = [];
-    const flush = () => {
-      if (!paragraph.length) return;
-      const p = document.createElement("p");
-      p.textContent = paragraph.join("\n");
-      parts.push(p);
-      paragraph = [];
-    };
-    for (const line of note.source.split("\n")) {
-      const heading = /^#{1,6}\s+(.*)$/.exec(line);
-      if (heading) {
-        flush();
-        const h = document.createElement("h2");
-        h.textContent = heading[1];
-        parts.push(h);
-      } else if (line.trim() === "") flush();
-      else paragraph.push(line);
-    }
-    flush();
-  }
-  $("notes").replaceChildren(...parts);
-}
+const drawNotes = (cell) => $("notes").replaceChildren(...app.notes(cell));
 
 function drawCode() {
   const { text } = current;
-  const kinds = current.cell.type === "markdown" ? classifyMarkdown(text) : classify(text);
+  const kinds = app.classify(text, current.cell);
   const lines = [];
   current.spans = [];
   current.lineOf = new Uint32Array(text.length);
@@ -292,10 +297,12 @@ function drawCode() {
     // Keep the two halves of an emoji in one span.
     if (/[\uD800-\uDBFF]/.test(text[i]) && i + 1 < text.length) span.textContent = text[i] + text[i + 1];
     if (/[\uDC00-\uDFFF]/.test(text[i]) && i > 0) span.textContent = "";
-    if (current.given[i]) span.textContent = current.given[i] === 2 ? "[picture data]" : "";
+    if (current.pictures[i]) span.textContent = current.pictures[i] === 2 ? "[picture data]" : "";
     current.spans.push(span);
     current.lineOf[i] = lines.length - 1;
     line.append(span);
+    if (current.cell.given && current.cell.given.length && !current.given[i] && !isBlank(text[i]) && text[i] !== "\n")
+      line.classList.add("changed");
     if (text[i] === "\n") line = null;
   }
   current.lines = lines;
@@ -330,7 +337,7 @@ function fillForward() {
     }
     const lineStart = i === 0 || text[i - 1] === "\n" || (filled[i - 1] && isBlank(text[i - 1]));
     const indentation = isBlank(text[i]) && lineStart;
-    if (!indentation && !isUntypable(text[i]) && !current.given[i]) return;
+    if (!indentation && !isUntypable(text[i]) && !current.given[i] && !current.pictures[i]) return;
     filled[i] = 1;
     settle(i);
     current.at += 1;
@@ -345,7 +352,7 @@ function typed(letter) {
   }
   const { text } = current;
   // Enter or Space out of habit after the line changed by itself isn't a typo.
-  if (current.jumped && (letter === "\n" || letter === " ") && letter !== text[current.at]) return;
+  if (current.jumped && (letter === "\n" || letter === " ") && !app.accepts(letter, text[current.at])) return;
   current.jumped = false;
   tick();
   current.keys += 1;
@@ -356,7 +363,7 @@ function typed(letter) {
     for (; current.at < end; current.at += 1) { current.filled[current.at] = 1; settle(current.at); }
   }
 
-  if (letter === text[current.at]) {
+  if (letter === text[current.at] || app.accepts(letter, text[current.at])) {
     settle(current.at);
     current.at += 1;
     current.characters += 1;
@@ -445,6 +452,7 @@ function drawCursor() {
     if (wrong !== null) span.textContent = shownWrong(wrong);
   }
   const line = span ? current.lineOf[at] : lines.length;
+  app.moved(current);
   if (line !== current.line || !current.placed) {
     current.line = line;
     current.placed = true;
@@ -465,7 +473,7 @@ function keepInView(line) {
 
 function drawStatus() {
   const { cell, characters, milliseconds, keys, errors, wrong } = current;
-  $("stat-cell").textContent = `${typeName(cell)} Cell ${cell.number}/${typingCells.length}`;
+  $("stat-cell").textContent = `${app.cellName(cell)}/${typingCells.length}`;
   $("stat-wpm").textContent = speed(characters, milliseconds);
   $("stat-accuracy").textContent = accuracy(keys, errors);
   $("stat-hint").textContent = wrong === null ? "" : "Press Backspace to fix the typo";
@@ -484,9 +492,10 @@ function measure(run) {
   for (const key of Object.keys(run.sent)) total[key] = Math.round(run[key]) - run.sent[key] + carried[key];
   return total;
 }
+function clearCarried() { carried = { keys: 0, errors: 0, characters: 0, milliseconds: 0 }; }
 function markSent(run) {
   for (const key of Object.keys(run.sent)) run.sent[key] = Math.round(run[key]);
-  carried = { keys: 0, errors: 0, characters: 0, milliseconds: 0 };
+  clearCarried();
 }
 /** Leaving a cell halfway: its numbers go out with the next save. */
 function carry(run) {
@@ -509,7 +518,7 @@ async function finishCell() {
   markSent(run);
   addTotals(added);
   run.cell.status = "typed";
-  toast(`Cell ${run.cell.number} saved: ${speed(run.characters, run.milliseconds)} WPM, ${accuracy(run.keys, run.errors)}`);
+  toast(`${app.words.cell} ${run.cell.number} saved: ${speed(run.characters, run.milliseconds)} WPM, ${accuracy(run.keys, run.errors)}`);
   nextCell();
 }
 
@@ -523,7 +532,7 @@ async function skipCell() {
   run.cell.status = "skipped";
   run.at = 0;
   run.line = 0;
-  toast(`Cell ${run.cell.number} skipped`);
+  toast(`${app.words.cell} ${run.cell.number} skipped`);
   nextCell();
 }
 
@@ -534,10 +543,60 @@ function nextCell() {
   if (next) {
     openCell(next);
   } else {
-    carry(current);
-    current = null;
-    showFinished();
+    finishGroup();
   }
+}
+
+/* ---------- Files and chapters ---------- */
+
+/** Opens another file or chapter after saving this one. */
+async function openGroup(id) {
+  if (busy || closed || !session) return;
+  busy = true;
+  const body = { ...progress(), open: id };
+  const opened = await attempt(async () => {
+    const state = await call("group", body);
+    clearCarried();
+    current = null;
+    busy = false;
+    apply(state);
+  }, () => openGroup(id));
+  if (!opened) busy = false;
+}
+
+/** After the last cell: the next file or chapter, or the end. */
+function finishGroup() {
+  const groups = (session.groups || []).filter((group) => group.typable);
+  const at = groups.findIndex((group) => group.id === session.group);
+  if (at >= 0) groups[at].state = "done";
+  const open = groups.filter((group) => group.state !== "done");
+  const next = groups.slice(at + 1).find((group) => group.state !== "done") || open[0];
+  if (next) {
+    app.groupFinished?.(groups[at], next);
+    openGroup(next.id);
+    return;
+  }
+  carry(current);
+  current = null;
+  showFinished();
+}
+
+function drawGroups() {
+  $("groups").hidden = !session.groups;
+  if (session.groups) app.drawGroups($("groups"));
+}
+
+/** One row in the list of files or chapters. */
+function groupButton(group, label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.className = [group.state, group.id === session.group ? "current" : ""].join(" ").trim();
+  button.disabled = !group.typable;
+  button.title = group.note || label;
+  if (group.id === session.group) button.setAttribute("aria-current", "true");
+  button.onclick = () => { if (group.id !== session.group) openGroup(group.id); };
+  return button;
 }
 
 /** How far a run got; indentation filled in on its own isn't typing yet. */
@@ -573,8 +632,9 @@ async function saveNow() {
   addTotals(body.added);
   const done = typingCells.filter((cell) => cell.status === "typed").length;
   const parts = typingCells.filter((cell) => body.positions[cell.index] > 0).map((cell) => cell.number);
-  $("saved-text").textContent = `${done} of ${typingCells.length} cells finished.` +
-    (parts.length ? ` The typed part of cell ${parts.join(", ")} is saved too.` : "");
+  const { cell, cells } = app.words;
+  $("saved-text").textContent = `${done} of ${typingCells.length} ${cells} finished${app.words.where || ""}.` +
+    (parts.length ? ` The typed part of ${cell.toLowerCase()} ${parts.join(", ")} is saved too.` : "");
   drawLocation($("saved-location"));
   $("saved").showModal();
 }
@@ -590,9 +650,10 @@ async function saveAndQuit() {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   $("ended-title").textContent = session ? "Saved" : "Ghost Type has stopped";
   $("ended-text").textContent = session
-    ? "What you typed is in this file. Open the notebook again to continue where you stopped."
+    ? app.words.endedText
     : "Start it again whenever you want to type.";
   $("ended-location").hidden = !session;
+  if ($("ended-tip")) $("ended-tip").hidden = !session;
   if (session) drawLocation($("ended-location"));
   show("ended");
   $("ended-close").focus();
@@ -611,15 +672,14 @@ function showFinished() {
   const skipped = typingCells.filter((cell) => cell.status === "skipped").length;
   const typedCells = typingCells.length - skipped;
   const { keys, errors, characters, milliseconds } = session.totals;
-  const cells = (n) => `${n} cell${n === 1 ? "" : "s"}`;
-  $("finished-title").textContent = skipped ? "End of the notebook" : "You typed the whole notebook";
-  $("finished-text").textContent = skipped ? `Saved. ${cells(skipped)} skipped.` : "Saved.";
+  $("finished-title").textContent = skipped ? app.words.end : app.words.allTyped;
+  $("finished-text").textContent = skipped ? `Saved. ${skipped} skipped.` : "Saved.";
   drawLocation($("finished-location"));
   const minutes = Math.round(milliseconds / 60000);
   const rows = [
     ["words per minute", speed(characters, milliseconds)],
     ["accuracy", accuracy(keys, errors)],
-    ["cells typed", typedCells],
+    [`${app.words.cells} typed`, typedCells],
     ["typing time", minutes < 1 ? "<1 min" : `${minutes} min`],
   ];
   $("finished-stats").replaceChildren(...rows.map(([label, value]) => {
@@ -645,27 +705,36 @@ function typeSkipped() {
 
 /* ---------- Syntax colours ---------- */
 
-const words = new Set(("and as assert async await break case class const continue def del do elif else enum except " +
-  "false False finally for from function global if import in is lambda let match new None nonlocal not null or pass raise " +
-  "return static struct switch template this throw True true try using var void while with yield").split(" "));
+const keywords = new Set(("and as assert async auto await bool break case catch char class const constexpr continue def default " +
+  "del delete do double elif else enum except explicit extern false False final finally float for friend from function global " +
+  "goto if import in inline int is lambda let long match mutable namespace new noexcept None nonlocal not null nullptr " +
+  "operator or override pass private protected public raise return short signed sizeof static struct super switch template " +
+  "this throw True true try typedef typename union unsigned using var virtual void volatile while with yield").split(" "));
 
-function classify(text) {
+const codeStrings = String.raw`("""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)`;
+const codeWords = String.raw`(\b\d[\w.]*)|([A-Za-z_]\w*)`;
+const hashComments = new RegExp(codeStrings + String.raw`|(#.*)|` + codeWords, "g");
+const slashComments = new RegExp(codeStrings + String.raw`|(\/\/.*|\/\*[\s\S]*?(?:\*\/|$))|` + codeWords + String.raw`|(^[ \t]*#[ \t]*\w+)`, "gm");
+
+/** Colours for code. `comments` is "#" or "//". */
+function classifyCode(text, comments = "#") {
   const kinds = new Array(text.length).fill("");
-  const pattern = /("""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(#.*)|(\b\d[\w.]*)|([A-Za-z_]\w*)/g;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(comments === "#" ? hashComments : slashComments)) {
     const end = match.index + match[0].length;
-    let kind = match[1] ? "text" : match[2] ? "note" : match[3] ? "number" : "";
-    if (match[4]) kind = words.has(match[4]) ? "word" : text[end] === "(" ? "call" : "";
+    let kind = match[1] ? "text" : match[2] ? "note" : match[3] ? "number" : match[5] ? "word" : "";
+    if (match[4]) kind = keywords.has(match[4]) ? "word" : text[end] === "(" ? "call" : "";
     if (kind) kinds.fill(kind, match.index, end);
   }
   return kinds;
 }
 
-function classifyMarkdown(text) {
+/** Colours the groups of a pattern, in the order of `names`. */
+function classifyBy(text, pattern, names) {
   const kinds = new Array(text.length).fill("");
-  const pattern = /(^#{1,6} .*)|(`[^`]+`)|(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)|(\*\*[^*\n]+\*\*)/gm;
-  for (const match of text.matchAll(pattern))
-    kinds.fill(match[1] ? "call" : match[2] ? "text" : match[3] ? "number" : "word", match.index, match.index + match[0].length);
+  for (const match of text.matchAll(pattern)) {
+    const group = match.slice(1).findIndex((part) => part !== undefined);
+    if (group >= 0) kinds.fill(names[group], match.index, match.index + match[0].length);
+  }
   return kinds;
 }
 
@@ -701,9 +770,13 @@ keys.addEventListener("keydown", (event) => {
 document.addEventListener("keydown", (event) => {
   if (!event.ctrlKey || event.altKey || event.shiftKey) return;
   const key = event.key.toLowerCase();
+  const typingNow = !$("typing").hidden && !dialogOpen() && $("problem").hidden;
   if (key === "s") {
     event.preventDefault();
-    if (!event.repeat && !$("typing").hidden && !dialogOpen() && $("problem").hidden) skipCell();
+    if (!event.repeat && typingNow) saveNow();
+  } else if (key === "k") {
+    event.preventDefault();
+    if (!event.repeat && typingNow) skipCell();
   } else if (key === "q") {
     event.preventDefault();
     if (!event.repeat) saveAndQuit();
@@ -727,7 +800,7 @@ function applySettings() {
   $("set-ink").value = settings.ink;
   $("set-line").value = settings.line;
   $("set-typo").value = settings.typo;
-  $("set-scope").value = settings.scope;
+  for (const { key } of app.settings) $("set-" + key).value = settings[key];
   $("set-size").value = settings.size;
 }
 $("settings").addEventListener("input", () => {
@@ -736,23 +809,24 @@ $("settings").addEventListener("input", () => {
     ink: $("set-ink").value,
     line: $("set-line").value,
     typo: $("set-typo").value,
-    scope: $("set-scope").value,
     size: Number($("set-size").value),
   };
+  for (const { key } of app.settings) settings[key] = $("set-" + key).value;
   applySettings();
 });
-let scopeBefore = "all";
+let settingsBefore = {};
 $("settings").addEventListener("close", () => {
   attempt(async () => {
     await call("settings", settings);
     if (!session) return;
-    if (settings.scope === scopeBefore) {
+    if (app.relayout.every((key) => settings[key] === settingsBefore[key])) {
       if (current && current.wrong === null) { fillForward(); drawCursor(); }
       return;
     }
-    // Another choice of cells: keep what's typed, then lay the notebook out again.
-    await call("save", progress());
-    carried = { keys: 0, errors: 0, characters: 0, milliseconds: 0 };
+    // Something else is typed now: keep the progress, then lay it out again.
+    if (current) await call("save", progress());
+    clearCarried();
+    current = null;
     apply(await call("rescope"));
   });
   focusKeys();
@@ -786,7 +860,7 @@ $("create-browse").onclick = async () => {
 };
 $("reveal").onclick = () => attempt(() => call("reveal"));
 $("type-skipped").onclick = typeSkipped;
-$("settings-open").onclick = () => { scopeBefore = settings.scope; $("settings").showModal(); };
+$("settings-open").onclick = () => { settingsBefore = { ...settings }; $("settings").showModal(); };
 $("save").onclick = saveNow;
 $("saved-reveal").onclick = () => attempt(() => call("reveal"));
 $("ended-close").onclick = () => window.close();
@@ -808,4 +882,21 @@ addEventListener("pageshow", (event) => { if (event.persisted) location.reload()
 addEventListener("focus", focusKeys);
 setInterval(() => { if (!closed) call("ping").catch(() => {}); }, 30000);
 
-attempt(async () => apply(await call("state")));
+/* ---------- Start ---------- */
+
+function start() {
+  for (const element of document.querySelectorAll("[data-word]")) {
+    element.textContent = app.words[element.dataset.word] || "";
+    if (!element.textContent && element.classList.contains("tip")) element.remove();
+  }
+  for (const { key, label, options } of app.settings) {
+    const row = document.createElement("label");
+    const select = document.createElement("select");
+    select.id = "set-" + key;
+    select.append(...options.map(([value, text]) => new Option(text, value)));
+    row.append(label, select);
+    $("extra-settings").append(row);
+    defaults[key] = options[0][0];
+  }
+  attempt(async () => apply(await call("state")));
+}

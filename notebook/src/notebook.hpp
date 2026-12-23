@@ -1,6 +1,5 @@
 #pragma once
 #include <filesystem>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -17,31 +16,27 @@ class Notebook {
 
   std::size_t cell_count() const;
   std::string cell_type(std::size_t index) const;
+  std::string cell_id(std::size_t index) const;  // empty in older notebooks
+  const Json& cell(std::size_t index) const;
 
   // The cell's source as one string with \n line endings, whether the file
   // stores it as an array of strings or as a single string.
   std::string source(std::size_t index) const;
 
-  // Stores typed text as an array of newline-terminated strings. Code cells
-  // also get their outputs cleared and their execution count reset.
-  void set_typed_source(std::size_t index, const std::string& code);
+  // The cell with other text, stored as an array of newline-terminated strings.
+  // Code cells also get their outputs cleared and execution count reset.
+  Json typed_cell(std::size_t index, const std::string& text) const;
+  Json new_cell(const std::string& type, const std::string& text, const std::string& id) const;
 
-  // Removes every cell that isn't listed. The order stays the same.
-  void keep_only(const std::set<std::size_t>& cells);
+  // This notebook with other cells; metadata and format stay.
+  Notebook with_cells(std::vector<Json> cells) const;
 
   std::string to_text() const;
-
-  // Writes to a temporary file first, so a crash never leaves half a notebook.
   void save(const std::filesystem::path& path) const;
 
   // Language named by the notebook's metadata, or "python".
   std::string language() const;
 
-  static std::vector<std::string> split_lines(const std::string& code);
-
  private:
   Json document_;
 };
-
-std::string read_file(const std::filesystem::path& path);
-void write_file_atomically(const std::filesystem::path& path, const std::string& content);

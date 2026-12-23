@@ -41,16 +41,21 @@ You type the words and the spaces between them. At the end of a line it goes to 
 | `Tab` | Four spaces, where the code has spaces |
 | `Backspace` | Fixes a typo. You can't go on until it's fixed. |
 | `Ctrl+Backspace` | Goes back one word |
-| `Ctrl+S` | Skips the cell and leaves it out of your file |
+| `Ctrl+S` | Saves, and shows the file name and folder |
+| `Ctrl+K` | Skips the cell and leaves it out of your file |
 | `Ctrl+Q` | Saves and quits |
-
-**Save** writes what you have typed so far and shows the file name and folder.
 
 The bar at the bottom shows the cell, live WPM and accuracy. Click a cell in the map on the left to jump to it. In **Settings**, choose markdown and code, code only, or markdown only. It also has a light theme, syntax colours, text size, a mode that waits for `Enter` at the end of a line, and a mode that ignores wrong keys instead of waiting for `Backspace`.
 
+## When you change the original notebook
+
+Ghost Type compares the original with what you typed each time you open it, and when you press **Check for changes**. It lists new, edited, deleted and moved cells first. Then you type only what's new: new cells, and the changed lines of edited cells. In Settings you can choose to type the whole cell again.
+
+Deleted cells are removed from your file if you agree, after a backup is saved beside it. Outputs from running the notebook don't count as changes.
+
 ## What gets saved
 
-- Your file holds only what you have typed: finished cells and the typed part of unfinished ones. Cells you skipped or haven't started aren't in it.
+- Your file holds only what you have typed: finished cells and the typed part of unfinished ones. Cells you skipped or haven't started aren't in it. A setting can show "Cell 3: not typed yet" in their place, so the others keep their position.
 - It is saved after every finished cell. Typed cells are stored as a list of lines. Code cells also get empty `outputs` and `execution_count: null`.
 - Notebook metadata and kernel details are copied, so the file opens in Jupyter.
 - If you quit in the middle of a cell, opening the original notebook again offers to continue from there.
@@ -59,6 +64,8 @@ The bar at the bottom shows the cell, live WPM and accuracy. Click a cell in the
 - WPM counts five characters as a word. Pauses count for five seconds at most.
 
 Settings and progress are in `%LOCALAPPDATA%\ghost_type\data`.
+
+An open Jupyter tab doesn't notice that your file changed. Choose **File**, then **Reload Notebook from Disk**.
 
 ## Build it yourself
 
@@ -72,16 +79,12 @@ The build uses [nlohmann/json](https://github.com/nlohmann/json) and [cpp-httpli
 ```
 install.bat, uninstall.bat   one-click install and removal
 CMakeLists.txt               build
-cmake/embed.cmake            puts ui/ inside the .exe
-src/main.cpp                 command line
-src/notebook.*               reads and writes .ipynb files
-src/session.*                progress, skipping, resuming, saved settings
-src/server.*                 connects the window to the session
-src/platform.*               Windows parts: file dialog, window, folders
+cmake/embed.cmake            puts the interface inside the .exe
+common/                      the typing screen, saving and Windows parts
+notebook/                    Ghost Type: reads and writes .ipynb files, finds changes
 third_party/                 the two libraries, as released
-ui/                          the window: HTML, CSS, JavaScript, fonts
 examples/sample.ipynb        a short notebook to try
 cpp-typing-trainer.html      the earlier browser trainer for C++ files
 ```
 
-The fonts in `ui/fonts` (Barlow, JetBrains Mono) are under the SIL Open Font License.
+The fonts in `common/ui/fonts` (Barlow, JetBrains Mono) are under the SIL Open Font License.

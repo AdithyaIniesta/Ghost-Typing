@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ghost_type VERSION 1.2.0 LANGUAGES CXX)
+project(ghost_type VERSION 1.3.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -48,35 +48,46 @@ FetchContent_Declare(httplib
 
 FetchContent_MakeAvailable(nlohmann_json httplib)
 
-# The interface in ui/ is compiled into the program.
-file(GLOB_RECURSE UI_FILES CONFIGURE_DEPENDS
-  ${CMAKE_SOURCE_DIR}/ui/*.html ${CMAKE_SOURCE_DIR}/ui/*.css
-  ${CMAKE_SOURCE_DIR}/ui/*.js ${CMAKE_SOURCE_DIR}/ui/*.woff2)
-set(ASSETS_CPP ${CMAKE_BINARY_DIR}/generated/assets.cpp)
-add_custom_command(
-  OUTPUT ${ASSETS_CPP}
-  COMMAND ${CMAKE_COMMAND} -DUI_DIR=${CMAKE_SOURCE_DIR}/ui -DOUTPUT=${ASSETS_CPP}
-          -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-  DEPENDS ${UI_FILES} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
-  COMMENT "Embedding the interface"
-  VERBATIM)
+# Each program has its own folder and becomes its own .exe. What they share
+# (the typing screen, saving, Windows dialogs) is in common/.
+function(add_ghost_program NAME FOLDER)
+  # The interface is compiled into the program: common/ui plus <folder>/ui.
+  set(UI_FOLDERS ${CMAKE_SOURCE_DIR}/common/ui ${CMAKE_SOURCE_DIR}/${FOLDER}/ui)
+  set(UI_FILES "")
+  foreach(UI_FOLDER IN LISTS UI_FOLDERS)
+    file(GLOB_RECURSE FOUND CONFIGURE_DEPENDS ${UI_FOLDER}/*)
+    list(APPEND UI_FILES ${FOUND})
+  endforeach()
+  set(ASSETS_CPP ${CMAKE_BINARY_DIR}/generated/${NAME}_assets.cpp)
+  add_custom_command(
+    OUTPUT ${ASSETS_CPP}
+    COMMAND ${CMAKE_COMMAND} "-DUI_DIRS=${CMAKE_SOURCE_DIR}/common/ui|${CMAKE_SOURCE_DIR}/${FOLDER}/ui"
+            -DOUTPUT=${ASSETS_CPP} -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS ${UI_FILES} ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
+    COMMENT "Embedding the interface of ${NAME}"
+    VERBATIM)
 
-add_executable(ghost_type
-  src/main.cpp src/notebook.cpp src/session.cpp src/server.cpp src/platform.cpp
-  ${ASSETS_CPP})
-target_include_directories(ghost_type PRIVATE src)
-target_compile_definitions(ghost_type PRIVATE GHOST_TYPE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(ghost_type PRIVATE nlohmann_json::nlohmann_json httplib::httplib)
+  file(GLOB SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/${FOLDER}/src/*.cpp)
+  add_executable(${NAME} ${SOURCES} ${ASSETS_CPP})
+  target_link_libraries(${NAME} PRIVATE ghost_common)
+  if(MINGW)
+    target_link_options(${NAME} PRIVATE -static)
+  endif()
+endfunction()
 
+file(GLOB COMMON_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/common/cpp/*.cpp)
+add_library(ghost_common STATIC ${COMMON_SOURCES})
+target_include_directories(ghost_common PUBLIC common/cpp)
+target_compile_definitions(ghost_common PRIVATE GHOST_TYPE_VERSION="${PROJECT_VERSION}")
+target_link_libraries(ghost_common PUBLIC nlohmann_json::nlohmann_json httplib::httplib)
 if(WIN32)
-  target_compile_definitions(ghost_type PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-  target_link_libraries(ghost_type PRIVATE ws2_32 shell32 comdlg32 ole32 user32)
+  target_compile_definitions(ghost_common PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(ghost_common PUBLIC ws2_32 shell32 comdlg32 ole32 uuid user32)
 endif()
 if(MSVC)
-  target_compile_options(ghost_type PRIVATE /utf-8 /W3 /EHsc /bigobj)
+  target_compile_options(ghost_common PUBLIC /utf-8 /W3 /EHsc /bigobj)
 else()
-  target_compile_options(ghost_type PRIVATE -Wall -Wextra)
+  target_compile_options(ghost_common PUBLIC -Wall -Wextra)
 endif()
-if(MINGW)
-  target_link_options(ghost_type PRIVATE -static)
-endif()
+
+add_ghost_program(ghost_type notebook)

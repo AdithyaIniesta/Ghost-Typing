@@ -1,0 +1,95 @@
+#pragma once
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "changes.hpp"
+#include "files.hpp"
+#include "notebook.hpp"
+#include "project.hpp"
+
+// One run through one notebook. The output holds only what has been typed. It
+// is rebuilt from the original plus the recorded progress at every save.
+class Session : public Project {
+ public:
+  Session(std::filesystem::path input, Store& store);
+
+  std::filesystem::path input() const override { return input_; }
+  bool ready() const override { return !output_.empty() && !pending_; }
+  nlohmann::json screen_before_typing() const override;
+
+  bool can_resume() const override { return !resumable_output_.empty(); }
+  nlohmann::json resume_offer() const override;
+  void resume() override;
+  std::filesystem::path suggested_output() const override;
+  void create_output(const std::filesystem::path& output, bool replace) override;
+  void request_output(const std::filesystem::path& output) override;
+
+  nlohmann::json describe() const override;
+  void settings_changed() override { read_settings(); }
+
+  void complete(std::size_t cell, const std::string& typed, const Totals& added) override;
+  void skip(std::size_t cell) override;
+  void set_position(std::size_t cell, std::int64_t position) override;
+  void add(const Totals& added) override { totals_.add(added); }
+  void save() override;
+  std::filesystem::path file_to_show() const override { return output_; }
+
+  // Reads the original again. If something that matters changed, the changes
+  // wait in screen_before_typing() until they are applied or dropped.
+  void check_for_changes();
+  void apply_changes(bool remove_deleted);
+  void drop_changes();
+
+ private:
+  using Cells = std::map<std::size_t, CellState>;  // cells that can be typed, by index
+
+  // A deleted cell the person wanted to keep, placed after original cell `after`.
+  struct KeptCell {
+    long after;
+    Notebook::Json cell;
+  };
+
+  // An edited original and how it differs, before the person has agreed.
+  struct Pending {
+    Notebook notebook;
+    std::string hash;
+    std::vector<CellState> before, after;
+    Changes changes;
+    bool while_typing;
+  };
+
+  static Cells cells_of(const Notebook& notebook);
+  CellState& cell(std::size_t index);
+  bool in_scope(const CellState& cell) const;
+  std::size_t count(bool typed_only) const;
+  void read_settings();
+  void load_record(const nlohmann::json& record);
+  std::vector<CellState> cells_from_record(const std::filesystem::path& output, const nlohmann::json& record) const;
+  bool belongs_here(const std::filesystem::path& output, const nlohmann::json& record) const;
+  bool worth_resuming(const nlohmann::json& record) const;
+  std::filesystem::path checked_output(const std::filesystem::path& output) const;
+  bool plan(Notebook notebook, std::string hash, std::vector<CellState> before, bool while_typing);
+  void write_output(const Cells& cells) const;
+  void save_progress() const;
+  void save_snapshot() const;
+  std::string snapshot_name(const std::filesystem::path& output) const;
+
+  std::filesystem::path input_;
+  std::filesystem::path output_;
+  Store& store_;
+  Notebook original_;
+  std::string input_hash_;
+  Cells cells_;
+  std::vector<KeptCell> kept_;
+  Totals totals_;
+  std::string scope_ = "all";  // cell type to type
+  bool whole_cells_ = false;   // retype edited cells completely
+  bool placeholders_ = false;
+  std::unique_ptr<Pending> pending_;
+  mutable std::string notice_;  // shown once when typing opens
+
+  std::filesystem::path resumable_output_;
+  std::filesystem::path wanted_output_;
+};

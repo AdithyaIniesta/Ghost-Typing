@@ -97,6 +97,8 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
 .location strong { display: block; font-size: 24px; font-weight: 600; }
 .location span { font: 400 18px/1.5 "JetBrains Mono", Consolas, monospace; color: var(--soft); }
 
+.tip { color: var(--soft); margin-bottom: 24px; }
+
 #demo { font: 700 clamp(30px, 5.6vw, 54px)/1.2 "JetBrains Mono", Consolas, monospace; letter-spacing: -.02em; }
 #demo span { color: var(--ghost); opacity: .55; }
 #demo span.on { color: var(--ink); opacity: 1; }
@@ -158,6 +160,7 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
   tab-size: 4;
 }
 .line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.6em; }
+.line.changed { box-shadow: -14px 0 0 -8px var(--cursor); }
 .c.ok { color: var(--ink); }
 .line.settled .c.ok { color: var(--settled); }
 [data-ink="syntax"] .c.ok, [data-ink="syntax"] .line.settled .c.ok { color: var(--settled); }
@@ -213,3 +216,30 @@ dialog input { accent-color: var(--accent); }
   .sheet { padding: 6vh 22px 32px; }
 }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+/* Files or chapters above the map of the open one */
+#map:has(#groups:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
+#map:has(#groups:not([hidden])) #map-cells { flex: 0 1 38%; overflow-y: auto; border-top: 1.5px solid var(--rule); padding: 12px 14px 0 0; }
+#groups { flex: 1 1 62%; overflow-y: auto; padding: 0 14px 12px 0; }
+#groups button {
+  display: block; width: 100%; border: 1.5px solid transparent; text-align: left; padding: 3px 8px;
+  font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#groups button:hover:not(:disabled) { border-color: var(--rule); }
+#groups button.current { background: var(--paper); border-color: var(--rule); }
+#groups button.done { color: var(--ink); }
+#groups button.started { color: var(--cursor); }
+#groups button:disabled { opacity: .55; }
+#groups details { padding-left: 14px; }
+#groups > details { padding-left: 0; }
+#groups summary { font-size: 17px; font-weight: 600; cursor: pointer; padding: 3px 4px; }
+
+/* List of changes */
+.change-list { margin-bottom: 26px; }
+.change-list h2 { font-size: 21px; font-weight: 600; margin-bottom: 4px; }
+.change-list ul { list-style: none; padding: 0; border-top: 1.5px solid var(--rule); }
+.change-list li { display: flex; gap: 18px; justify-content: space-between; border-bottom: 1.5px solid var(--rule); padding: 7px 4px; }
+.change-list code { font: 400 18px/1.5 "JetBrains Mono", Consolas, monospace; overflow-wrap: anywhere; }
+.change-list small { font-size: 17px; color: var(--soft); white-space: nowrap; }
+.check { display: flex; gap: 12px; align-items: center; margin-bottom: 26px; }
+.check input { width: 22px; height: 22px; accent-color: var(--accent); }

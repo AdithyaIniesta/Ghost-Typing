@@ -1,42 +1,11 @@
 #include "notebook.hpp"
 
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <system_error>
 
+#include "files.hpp"
+
 namespace fs = std::filesystem;
-
-std::string read_file(const fs::path& path) {
-  std::ifstream file(path, std::ios::binary);
-  if (!file) throw std::runtime_error("Can't open " + path.u8string());
-  return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-}
-
-void write_file_atomically(const fs::path& path, const std::string& content) {
-  fs::path temporary = path;
-  temporary += ".ghost-tmp";
-  {
-    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-    if (!file) throw std::runtime_error("Can't write in " + path.parent_path().u8string());
-    file.write(content.data(), static_cast<std::streamsize>(content.size()));
-    file.flush();
-    if (!file) {
-      file.close();
-      std::error_code ignored;
-      fs::remove(temporary, ignored);
-      throw std::runtime_error("Couldn't finish writing " + path.u8string() + ". Is the disk full?");
-    }
-  }
-  std::error_code error;
-  fs::rename(temporary, path, error);
-  if (error) {
-    std::error_code ignored;
-    fs::remove(temporary, ignored);
-    throw std::runtime_error("Couldn't replace " + path.u8string() +
-                             ". Close it in other programs, then try again.");
-  }
-}
 
 Notebook Notebook::load(const fs::path& path) {
   std::error_code error;
@@ -100,34 +69,41 @@ std::string Notebook::source(std::size_t index) const {
   return normalised;
 }
 
-std::vector<std::string> Notebook::split_lines(const std::string& code) {
-  std::vector<std::string> lines;
-  std::size_t start = 0;
-  while (start < code.size()) {
-    const std::size_t newline = code.find('\n', start);
-    if (newline == std::string::npos) {
-      lines.push_back(code.substr(start));
-      break;
-    }
-    lines.push_back(code.substr(start, newline - start + 1));
-    start = newline + 1;
+std::string Notebook::cell_id(std::size_t index) const {
+  const Json& cell = document_["cells"].at(index);
+  return cell.contains("id") && cell["id"].is_string() ? cell["id"].get<std::string>() : "";
+}
+
+Notebook::Json Notebook::typed_cell(std::size_t index, const std::string& text) const {
+  Json cell = document_["cells"].at(index);
+  cell["source"] = split_lines(text);
+  if (cell_type(index) == "code") {  // other cells must not have these fields
+    cell["outputs"] = Json::array();
+    cell["execution_count"] = nullptr;
   }
-  return lines;
+  return cell;
 }
 
-void Notebook::set_typed_source(std::size_t index, const std::string& code) {
-  Json& cell = document_["cells"].at(index);
-  cell["source"] = split_lines(code);
-  if (cell_type(index) != "code") return;  // other cells must not have these fields
-  cell["outputs"] = Json::array();
-  cell["execution_count"] = nullptr;
+Notebook::Json Notebook::new_cell(const std::string& type, const std::string& text, const std::string& id) const {
+  Json cell{{"cell_type", type}};
+  const bool has_ids = document_.value("nbformat_minor", 0) >= 5;
+  if (has_ids && !id.empty()) cell["id"] = id;
+  cell["metadata"] = Json::object();
+  if (type == "code") {
+    cell["execution_count"] = nullptr;
+    cell["outputs"] = Json::array();
+  }
+  cell["source"] = split_lines(text);
+  return cell;
 }
 
-void Notebook::keep_only(const std::set<std::size_t>& cells) {
-  Json kept = Json::array();
-  for (std::size_t index : cells) kept.push_back(document_["cells"].at(index));
-  document_["cells"] = std::move(kept);
+Notebook Notebook::with_cells(std::vector<Json> cells) const {
+  Notebook copy = *this;
+  copy.document_["cells"] = std::move(cells);
+  return copy;
 }
+
+const Notebook::Json& Notebook::cell(std::size_t index) const { return document_["cells"].at(index); }
 
 std::string Notebook::to_text() const {
   // Same layout Jupyter writes: one-space indent, UTF-8 text, final newline.
