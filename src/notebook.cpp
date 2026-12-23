@@ -118,6 +118,7 @@ std::vector<std::string> Notebook::split_lines(const std::string& code) {
 void Notebook::set_typed_source(std::size_t index, const std::string& code) {
   Json& cell = document_["cells"].at(index);
   cell["source"] = split_lines(code);
+  if (cell_type(index) != "code") return;  // other cells must not have these fields
   cell["outputs"] = Json::array();
   cell["execution_count"] = nullptr;
 }

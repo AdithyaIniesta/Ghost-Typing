@@ -21,8 +21,8 @@ class Notebook {
   // stores it as an array of strings or as a single string.
   std::string source(std::size_t index) const;
 
-  // Stores typed code as an array of newline-terminated strings, clears the
-  // outputs and resets the execution count.
+  // Stores typed text as an array of newline-terminated strings. Code cells
+  // also get their outputs cleared and their execution count reset.
   void set_typed_source(std::size_t index, const std::string& code);
 
   std::string to_text() const;

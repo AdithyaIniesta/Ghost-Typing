@@ -5,10 +5,10 @@ const token = new URLSearchParams(location.search).get("t") || "";
 const screens = ["home", "choice", "typing", "finished", "ended"];
 const PAUSE_LIMIT = 5000; // longer gaps between keys count as reading, not typing
 
-const defaults = { theme: "blueprint", ink: "green", typo: "backspace", size: 24 };
+const defaults = { theme: "blueprint", ink: "green", typo: "backspace", scope: "all", size: 24 };
 let settings = { ...defaults };
 let session = null;   // what the program told us about the notebook
-let codeCells = [];   // only the cells that are typed
+let typingCells = [];   // only the cells that are typed
 let current = null;   // the cell on the desk, see openCell()
 let busy = false;     // a save is running
 let closed = false;   // the program has ended
@@ -115,7 +115,7 @@ function openNotebook(path) {
 function showChoice(choice) {
   $("choice-title").textContent = choice.name;
   $("choice-text").textContent = choice.resumable
-    ? `You've finished ${choice.done} of ${choice.total} code cells. Starting over replaces ${choice.outputName}.`
+    ? `You've finished ${choice.done} of ${choice.total} cells. Starting over replaces ${choice.outputName}.`
     : `${choice.outputName} already exists. Typing this notebook again replaces it.`;
   $("choice-resume").hidden = !choice.resumable;
   $("choice-fresh").classList.toggle("primary", !choice.resumable);
@@ -129,16 +129,17 @@ const goHome = () => attempt(async () => apply(await call("home")));
 
 function startTyping(opened) {
   session = opened;
-  codeCells = opened.cells.filter((cell) => cell.status);
-  codeCells.forEach((cell, i) => { cell.number = i + 1; });
+  const typable = opened.cells.filter((cell) => cell.status);
+  typingCells = opened.scope === "all" ? typable : typable.filter((cell) => cell.type === opened.scope);
+  typingCells.forEach((cell, i) => { cell.number = i + 1; });
   document.title = `${opened.name} - Ghost Type`;
   $("map-name").textContent = opened.name;
-  $("map-cells").replaceChildren(...codeCells.map((cell) => {
+  $("map-cells").replaceChildren(...typingCells.map((cell) => {
     const button = document.createElement("button");
     const number = document.createElement("span");
     button.type = "button";
     number.className = "number";
-    number.textContent = cell.number;
+    number.textContent = cell.type === "markdown" ? `${cell.number}\u00B6` : cell.number;
     button.append(number);
     cell.bars = cell.source.split("\n").map((line) => {
       const bar = document.createElement("i");
@@ -155,17 +156,17 @@ function startTyping(opened) {
     item.append(button);
     return item;
   }));
-  codeCells.forEach(drawMapCell);
+  typingCells.forEach(drawMapCell);
   show("typing");
-  const next = codeCells.find((cell) => cell.status === "pending");
+  const next = typingCells.find((cell) => cell.status === "pending");
   if (next) openCell(next); else showFinished();
 }
 
 function drawMapCell(cell) {
   const active = current && current.cell === cell;
-  cell.button.className = [cell.status, active ? "current" : ""].join(" ").trim();
+  cell.button.className = [cell.status, cell.type, active ? "current" : ""].join(" ").trim();
   cell.button.disabled = cell.status === "typed";
-  cell.button.setAttribute("aria-label", `Code cell ${cell.number}, ${cell.status === "pending" ? "not typed yet" : cell.status}`);
+  cell.button.setAttribute("aria-label", `${typeName(cell)} cell ${cell.number}, ${cell.status === "pending" ? "not typed yet" : cell.status}`);
   const done = cell.status === "typed" ? cell.bars.length : active ? current.line : cell.linesDone || 0;
   cell.bars.forEach((bar, i) => { bar.className = i < done ? "on" : ""; });
 }
@@ -176,10 +177,20 @@ const isBlank = (letter) => letter === " " || letter === "\t";
 // Letters a normal keyboard can't produce are filled in.
 const isUntypable = (letter) => letter !== "\n" && letter !== "\t" && (letter < " " || letter > "~");
 
+/** Pictures pasted into text are thousands of random letters: 1 = filled in, 2 = the first of them. */
+function pictureData(text) {
+  const marks = new Uint8Array(text.length);
+  for (const match of text.matchAll(/data:[\w/+.-]+;base64,[A-Za-z0-9+/=]+/g)) {
+    marks.fill(1, match.index, match.index + match[0].length);
+    marks[match.index] = 2;
+  }
+  return marks;
+}
+
 function openCell(cell) {
   const leaving = current;
   if (leaving) {
-    leaving.cell.position = leaving.at;
+    leaving.cell.position = placeOf(leaving);
     leaving.cell.linesDone = leaving.line;
     carry(leaving);
   }
@@ -190,6 +201,7 @@ function openCell(cell) {
     line: 0,
     wrong: null,           // the wrong key waiting for Backspace
     filled: new Uint8Array(cell.source.length), // 1 = indentation etc. filled in for you
+    given: pictureData(cell.source),
     characters: 0,
     keys: 0,
     errors: 0,
@@ -216,11 +228,13 @@ function openCell(cell) {
   focusKeys();
 }
 
-/** Text cells between the previous code cell and this one, for context. */
+const typeName = (cell) => (cell.type === "markdown" ? "Markdown" : "Code");
+
+/** The text just above a code cell, for context. */
 function drawNotes(cell) {
   const all = session.cells;
   let from = cell.index;
-  while (from > 0 && !all[from - 1].status) from -= 1;
+  if (cell.type === "code") while (from > 0 && all[from - 1].type !== "code") from -= 1;
   const parts = [];
   for (const note of all.slice(from, cell.index)) {
     if (note.type !== "markdown") continue;
@@ -249,7 +263,7 @@ function drawNotes(cell) {
 
 function drawCode() {
   const { text } = current;
-  const kinds = classify(text);
+  const kinds = current.cell.type === "markdown" ? classifyMarkdown(text) : classify(text);
   const lines = [];
   current.spans = [];
   current.lineOf = new Uint32Array(text.length);
@@ -266,6 +280,7 @@ function drawCode() {
     // Keep the two halves of an emoji in one span.
     if (/[\uD800-\uDBFF]/.test(text[i]) && i + 1 < text.length) span.textContent = text[i] + text[i + 1];
     if (/[\uDC00-\uDFFF]/.test(text[i]) && i > 0) span.textContent = "";
+    if (current.given[i]) span.textContent = current.given[i] === 2 ? "[picture data]" : "";
     current.spans.push(span);
     current.lineOf[i] = lines.length - 1;
     line.append(span);
@@ -289,7 +304,7 @@ function fillForward() {
     if (i >= text.length) return;
     const lineStart = i === 0 || text[i - 1] === "\n" || (filled[i - 1] && isBlank(text[i - 1]));
     const indentation = isBlank(text[i]) && lineStart;
-    if (!indentation && !isUntypable(text[i])) return;
+    if (!indentation && !isUntypable(text[i]) && !current.given[i]) return;
     filled[i] = 1;
     settle(i);
     current.at += 1;
@@ -297,7 +312,7 @@ function fillForward() {
 }
 
 function typed(letter) {
-  if (!current || busy || closed || $("settings").open || !$("problem").hidden) return;
+  if (!current || busy || closed || dialogOpen() || !$("problem").hidden) return;
   if (current.wrong !== null) {
     flash();
     return;
@@ -330,7 +345,7 @@ function typed(letter) {
 
 /** Tab stands for up to four spaces, or for a real tab. */
 function typedTab() {
-  if (!current || busy || closed || $("settings").open || !$("problem").hidden) return;
+  if (!current || busy || closed || dialogOpen() || !$("problem").hidden) return;
   if (current.wrong !== null) { flash(); return; }
   const { text } = current;
   if (text[current.at] === "\t") { typed("\t"); return; }
@@ -423,7 +438,7 @@ function keepInView(line) {
 
 function drawStatus() {
   const { cell, characters, milliseconds, keys, errors, wrong } = current;
-  $("stat-cell").textContent = `Code Cell ${cell.number}/${codeCells.length}`;
+  $("stat-cell").textContent = `${typeName(cell)} Cell ${cell.number}/${typingCells.length}`;
   $("stat-wpm").textContent = speed(characters, milliseconds);
   $("stat-accuracy").textContent = accuracy(keys, errors);
   $("stat-hint").textContent = wrong === null ? "" : "Press Backspace to fix the typo";
@@ -487,7 +502,7 @@ async function skipCell() {
 
 function nextCell() {
   const from = current.cell.number;
-  const pending = codeCells.filter((cell) => cell.status === "pending");
+  const pending = typingCells.filter((cell) => cell.status === "pending");
   const next = pending.find((cell) => cell.number > from) || pending[0];
   if (next) {
     openCell(next);
@@ -498,21 +513,62 @@ function nextCell() {
   }
 }
 
+/** How far a run got; indentation filled in on its own isn't typing yet. */
+const placeOf = (run) => (run.filled.slice(0, run.at).every(Boolean) ? 0 : run.at);
+
+/** How far every unfinished cell got. Cells left at the start are sent too, to clear older progress. */
+function progress() {
+  const positions = {};
+  for (const cell of typingCells) if (cell.status === "pending") positions[cell.index] = cell.position || 0;
+  if (current && current.cell.status !== "typed") {
+    positions[current.cell.index] = placeOf(current);
+  }
+  return { positions, added: current ? measure(current) : carried };
+}
+
+function drawLocation(element) {
+  const name = document.createElement("strong");
+  const folder = document.createElement("span");
+  name.textContent = session.outputName;
+  folder.textContent = session.outputFolder;
+  element.replaceChildren(name, folder);
+}
+
+async function saveNow() {
+  if (!current || busy || closed) return;
+  busy = true;
+  const run = current;
+  const body = progress();
+  const saved = await attempt(() => call("save", body), saveNow);
+  busy = false;
+  if (!saved) return;
+  markSent(run);
+  addTotals(body.added);
+  const done = typingCells.filter((cell) => cell.status === "typed").length;
+  const parts = typingCells.filter((cell) => body.positions[cell.index] > 0).map((cell) => cell.number);
+  $("saved-text").textContent = `${done} of ${typingCells.length} cells finished.` +
+    (parts.length ? ` The typed part of cell ${parts.join(", ")} is saved too.` : "");
+  drawLocation($("saved-location"));
+  $("saved").showModal();
+}
+
 async function saveAndQuit() {
   if (busy || closed) return;
   busy = true;
-  const body = { quit: true };
-  if (current) Object.assign(body, { cell: current.cell.index, position: current.at, added: measure(current) });
+  const body = { quit: true, ...(session ? progress() : {}) };
   const saved = await attempt(() => call("save", body), saveAndQuit);
   busy = false;
   if (!saved) return;
   closed = true;
-  $("ended-title").textContent = "Saved. You can close this window.";
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  $("ended-title").textContent = session ? "Saved" : "Ghost Type has stopped";
   $("ended-text").textContent = session
-    ? `Your progress is in ${session.outputName}. Open the notebook again to continue where you stopped.`
-    : "Start Ghost Type again whenever you want to type.";
+    ? "Open the notebook again to continue where you stopped."
+    : "Start it again whenever you want to type.";
+  $("ended-location").hidden = !session;
+  if (session) drawLocation($("ended-location"));
   show("ended");
-  window.close();
+  $("ended-close").focus();
 }
 
 function toast(message) {
@@ -525,12 +581,13 @@ function toast(message) {
 /* ---------- Finished ---------- */
 
 function showFinished() {
-  const skipped = codeCells.filter((cell) => cell.status === "skipped").length;
-  const typedCells = codeCells.length - skipped;
+  const skipped = typingCells.filter((cell) => cell.status === "skipped").length;
+  const typedCells = typingCells.length - skipped;
   const { keys, errors, characters, milliseconds } = session.totals;
-  const cells = (n) => `${n} code cell${n === 1 ? "" : "s"}`;
+  const cells = (n) => `${n} cell${n === 1 ? "" : "s"}`;
   $("finished-title").textContent = skipped ? "End of the notebook" : "You typed the whole notebook";
-  $("finished-text").textContent = `Saved as ${session.outputName}.` + (skipped ? ` ${cells(skipped)} skipped.` : "");
+  $("finished-text").textContent = skipped ? `Saved. ${cells(skipped)} skipped.` : "Saved.";
+  drawLocation($("finished-location"));
   const minutes = Math.round(milliseconds / 60000);
   const rows = [
     ["words per minute", speed(characters, milliseconds)],
@@ -553,13 +610,13 @@ function showFinished() {
 }
 
 function typeSkipped() {
-  for (const cell of codeCells) if (cell.status === "skipped") { cell.status = "pending"; cell.position = 0; cell.linesDone = 0; }
+  for (const cell of typingCells) if (cell.status === "skipped") { cell.status = "pending"; cell.position = 0; cell.linesDone = 0; }
   show("typing");
-  codeCells.forEach(drawMapCell);
-  openCell(codeCells.find((cell) => cell.status === "pending"));
+  typingCells.forEach(drawMapCell);
+  openCell(typingCells.find((cell) => cell.status === "pending"));
 }
 
-/* ---------- Syntax colours (Python and similar languages) ---------- */
+/* ---------- Syntax colours ---------- */
 
 const words = new Set(("and as assert async await break case class const continue def del do elif else enum except " +
   "false False finally for from function global if import in is lambda let match new None nonlocal not null or pass raise " +
@@ -577,11 +634,21 @@ function classify(text) {
   return kinds;
 }
 
+function classifyMarkdown(text) {
+  const kinds = new Array(text.length).fill("");
+  const pattern = /(^#{1,6} .*)|(`[^`]+`)|(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)|(\*\*[^*\n]+\*\*)/gm;
+  for (const match of text.matchAll(pattern))
+    kinds.fill(match[1] ? "call" : match[2] ? "text" : match[3] ? "number" : "word", match.index, match.index + match[0].length);
+  return kinds;
+}
+
 /* ---------- Keyboard ---------- */
 
 function focusKeys() {
-  if (!$("typing").hidden && !$("settings").open) $("keys").focus({ preventScroll: true });
+  if (!$("typing").hidden && !dialogOpen()) $("keys").focus({ preventScroll: true });
 }
+
+function dialogOpen() { return $("settings").open || $("saved").open; }
 
 const keys = $("keys");
 let composing = false;
@@ -609,7 +676,7 @@ document.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   if (key === "s") {
     event.preventDefault();
-    if (!event.repeat && !$("typing").hidden && !$("settings").open && $("problem").hidden) skipCell();
+    if (!event.repeat && !$("typing").hidden && !dialogOpen() && $("problem").hidden) skipCell();
   } else if (key === "q") {
     event.preventDefault();
     if (!event.repeat) saveAndQuit();
@@ -632,6 +699,7 @@ function applySettings() {
   $("set-theme").value = settings.theme;
   $("set-ink").value = settings.ink;
   $("set-typo").value = settings.typo;
+  $("set-scope").value = settings.scope;
   $("set-size").value = settings.size;
 }
 $("settings").addEventListener("input", () => {
@@ -639,14 +707,24 @@ $("settings").addEventListener("input", () => {
     theme: $("set-theme").value,
     ink: $("set-ink").value,
     typo: $("set-typo").value,
+    scope: $("set-scope").value,
     size: Number($("set-size").value),
   };
   applySettings();
 });
+let scopeBefore = "all";
 $("settings").addEventListener("close", () => {
-  attempt(() => call("settings", settings));
+  attempt(async () => {
+    await call("settings", settings);
+    if (!session || settings.scope === scopeBefore) return;
+    // Another choice of cells: keep what's typed, then lay the notebook out again.
+    await call("save", progress());
+    carried = { keys: 0, errors: 0, characters: 0, milliseconds: 0 };
+    apply(await call("rescope"));
+  });
   focusKeys();
 });
+$("saved").addEventListener("close", focusKeys);
 
 /* ---------- Buttons and window ---------- */
 
@@ -665,7 +743,10 @@ $("choice-back").onclick = goHome;
 $("another").onclick = goHome;
 $("reveal").onclick = () => attempt(() => call("reveal"));
 $("type-skipped").onclick = typeSkipped;
-$("settings-open").onclick = () => $("settings").showModal();
+$("settings-open").onclick = () => { scopeBefore = settings.scope; $("settings").showModal(); };
+$("save").onclick = saveNow;
+$("saved-reveal").onclick = () => attempt(() => call("reveal"));
+$("ended-close").onclick = () => window.close();
 $("skip").onclick = () => { skipCell(); focusKeys(); };
 $("quit").onclick = saveAndQuit;
 $("problem-close").onclick = hideProblem;
@@ -674,9 +755,8 @@ $("problem-close").onclick = hideProblem;
 addEventListener("pagehide", () => {
   if (closed) return;
   const body = {};
-  if (current && current.cell.status !== "typed" && !busy) {
-    const added = measure(current);
-    Object.assign(body, { cell: current.cell.index, position: current.at, added });
+  if (current && !busy) {
+    Object.assign(body, progress());
     markSent(current);
   }
   navigator.sendBeacon("/api/bye?t=" + encodeURIComponent(token), JSON.stringify(body));

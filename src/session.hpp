@@ -48,23 +48,27 @@ class Session {
   // True when earlier progress belongs to this exact input file and isn't finished.
   bool can_resume() const { return resumable_; }
   std::size_t resumable_done() const { return resumable_done_; }
+  std::size_t cells_in_scope() const;
+  void read_scope();  // which cell types the settings ask for
   void resume();
   void start_over();
 
   void complete(std::size_t cell, const std::string& typed, const Totals& added);
   void skip(std::size_t cell);
-  // Remembers how far into an unfinished cell the typing got.
-  void set_position(std::size_t cell, std::int64_t position, const Totals& added);
+  // Remembers how far into an unfinished cell the typing got, counted in
+  // UTF-16 units as the interface does. The output then holds that part.
+  void set_position(std::size_t cell, std::int64_t position);
+  void add(const Totals& added);
   void save();
 
   const std::filesystem::path& input() const { return input_; }
   const std::filesystem::path& output() const { return output_; }
-  std::size_t code_cells() const { return status_.size(); }
   nlohmann::json describe() const;
 
  private:
-  void require_code_cell(std::size_t cell) const;
-  void add(const Totals& added);
+  void require_typable(std::size_t cell) const;
+  bool in_scope(std::size_t cell) const;
+  void write_output(const Notebook& finished, const std::map<std::size_t, std::int64_t>& positions) const;
   void save_progress();
 
   std::filesystem::path input_;
@@ -73,6 +77,7 @@ class Session {
   Notebook original_;
   Notebook working_;
   std::string input_hash_;
+  std::string scope_;  // cell type to type, or "all"
   std::map<std::size_t, Status> status_;
   std::map<std::size_t, std::int64_t> positions_;
   Totals totals_;

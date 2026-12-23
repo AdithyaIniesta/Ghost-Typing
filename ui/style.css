@@ -92,6 +92,11 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
 .lead { font-size: 23px; color: var(--soft); max-width: 60ch; margin: 18px 0 32px; overflow-wrap: anywhere; }
 .buttons { display: flex; flex-wrap: wrap; gap: 14px; }
 
+/* File name on top, its folder below, both selectable */
+.location { background: var(--rail); border-left: 4px solid var(--ink); padding: 14px 18px; margin-bottom: 28px; overflow-wrap: anywhere; }
+.location strong { display: block; font-size: 24px; font-weight: 600; }
+.location span { font: 400 18px/1.5 "JetBrains Mono", Consolas, monospace; color: var(--soft); }
+
 #demo { font: 700 clamp(30px, 5.6vw, 54px)/1.2 "JetBrains Mono", Consolas, monospace; letter-spacing: -.02em; }
 #demo span { color: var(--ghost); opacity: .55; }
 #demo span.on { color: var(--ink); opacity: 1; }
@@ -134,6 +139,7 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
 #map-cells .current .number { color: var(--text); font-weight: 600; }
 #map-cells i { display: block; height: 3px; margin: 0 0 3px; background: var(--ghost); opacity: .45; }
 #map-cells i.on { background: var(--ink); opacity: 1; }
+#map-cells .markdown i { height: 2px; }
 #map-cells .skipped i { background: none; border-top: 2px dotted var(--ghost); opacity: .8; }
 
 #desk { position: relative; min-width: 0; }
@@ -188,6 +194,8 @@ dialog {
   margin: auto; width: min(480px, 92vw); background: var(--raised); color: var(--text);
   border: 1.5px solid var(--rule); border-radius: 4px; padding: 28px;
 }
+#saved { width: min(720px, 92vw); }
+#saved-text { margin-bottom: 24px; }
 dialog::backdrop { background: rgb(4 18 30 / .6); }
 dialog h2 { font-size: 26px; margin-bottom: 16px; }
 dialog label { display: block; margin-bottom: 18px; }

@@ -18,7 +18,7 @@
 <!-- Start screen -->
 <main id="home" class="sheet" hidden>
   <h1 id="demo" aria-label="Type over the ghost"></h1>
-  <p class="lead">Open a Jupyter notebook and type over its code, cell by cell. Your copy is saved beside the original.</p>
+  <p class="lead">Open a Jupyter notebook and type over its text and code, cell by cell. Your copy is saved beside the original.</p>
   <button id="browse" class="primary large" type="button">Choose a notebook</button>
   <form id="path-form">
     <label for="path">Or paste its location</label>
@@ -47,16 +47,16 @@
 
 <!-- Typing -->
 <div id="typing" hidden>
-  <nav id="map" aria-label="Code cells">
+  <nav id="map" aria-label="Cells">
     <p id="map-name"></p>
     <ol id="map-cells"></ol>
   </nav>
   <main id="desk">
     <div id="scroll">
       <div id="notes"></div>
-      <div id="code" aria-label="Code to type"></div>
+      <div id="code" aria-label="Text to type"></div>
     </div>
-    <textarea id="keys" aria-label="Type the code here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    <textarea id="keys" aria-label="Type here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
     <p id="toast" role="status"></p>
   </main>
   <footer id="status">
@@ -66,6 +66,7 @@
     <span id="stat-hint" aria-live="polite"></span>
     <span class="gap"></span>
     <button id="settings-open" type="button">Settings</button>
+    <button id="save" type="button">Save</button>
     <button id="skip" type="button">Skip cell <kbd>Ctrl+S</kbd></button>
     <button id="quit" type="button">Save and quit <kbd>Ctrl+Q</kbd></button>
   </footer>
@@ -75,6 +76,7 @@
 <main id="finished" class="sheet" hidden>
   <h1 id="finished-title"></h1>
   <p class="lead" id="finished-text"></p>
+  <p class="location" id="finished-location"></p>
   <dl id="finished-stats"></dl>
   <div class="buttons">
     <button id="reveal" class="primary large" type="button">Show the file</button>
@@ -87,7 +89,21 @@
 <main id="ended" class="sheet" hidden>
   <h1 id="ended-title"></h1>
   <p class="lead" id="ended-text"></p>
+  <p class="location" id="ended-location"></p>
+  <button id="ended-close" class="primary large" type="button">Close window</button>
 </main>
+
+<dialog id="saved">
+  <form method="dialog">
+    <h2>Saved</h2>
+    <p class="location" id="saved-location"></p>
+    <p id="saved-text"></p>
+    <div class="buttons">
+      <button class="primary" type="submit">Keep typing</button>
+      <button id="saved-reveal" type="button">Show the file</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="settings">
   <form method="dialog">
@@ -98,7 +114,14 @@
         <option value="film">Drafting film (light)</option>
       </select>
     </label>
-    <label>Typed code
+    <label>What I type
+      <select id="set-scope">
+        <option value="all">Markdown and code</option>
+        <option value="code">Code only</option>
+        <option value="markdown">Markdown only</option>
+      </select>
+    </label>
+    <label>Typed text
       <select id="set-ink">
         <option value="green">Green</option>
         <option value="syntax">Syntax colours</option>
@@ -110,7 +133,7 @@
         <option value="reject">Flash and ignore it</option>
       </select>
     </label>
-    <label>Code size
+    <label>Text size
       <input id="set-size" type="range" min="16" max="36" step="2">
     </label>
     <button class="primary" type="submit">Done</button>

@@ -158,7 +158,9 @@ rem ---------------------------------------------------------------------------
 if exist "%TOOLCHAIN_DIR%\ready.txt" exit /b 0
 if exist "%TOOLCHAIN_DIR%" rmdir /s /q "%TOOLCHAIN_DIR%"
 echo        Downloading 264 MB. It needs about 1.3 GB of free disk space.
-curl.exe -L --fail --retry 3 --progress-bar -o "%TOOLCHAIN_ZIP%" "%TOOLCHAIN_URL%"
+rem Certificate checks are off because office networks often break them.
+rem The SHA-256 check below still rejects any file that isn't the exact original.
+curl.exe --insecure --ssl-no-revoke -L --fail --retry 3 --progress-bar -o "%TOOLCHAIN_ZIP%" "%TOOLCHAIN_URL%"
 if errorlevel 1 exit /b 1
 echo        Checking the download.
 certutil -hashfile "%TOOLCHAIN_ZIP%" SHA256 | findstr /i "%TOOLCHAIN_SHA256%" >nul

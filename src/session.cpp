@@ -23,6 +23,18 @@ bool blank(const std::string& text) {
   return text.find_first_not_of(" \t\n\r") == std::string::npos;
 }
 
+// The beginning of `text` that is `units` UTF-16 units long.
+std::string beginning(const std::string& text, std::int64_t units) {
+  std::size_t end = 0;
+  while (end < text.size() && units > 0) {
+    const unsigned char lead = static_cast<unsigned char>(text[end]);
+    const std::size_t bytes = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    units -= bytes == 4 ? 2 : 1;
+    end += bytes;
+  }
+  return text.substr(0, end);
+}
+
 const char* name_of(Session::Status status) {
   switch (status) {
     case Session::Status::typed: return "typed";
@@ -105,17 +117,40 @@ Session::Session(fs::path input, fs::path output, Store& store)
     throw std::runtime_error("There is no folder at " + output_.parent_path().u8string());
 
   input_hash_ = fingerprint(read_file(input_));
-  for (std::size_t i = 0; i < original_.cell_count(); ++i)
-    if (original_.cell_type(i) == "code" && !blank(original_.source(i))) status_[i] = Status::pending;
-  if (status_.empty()) throw std::runtime_error("This notebook has no code cells to type");
+  for (std::size_t i = 0; i < original_.cell_count(); ++i) {
+    const std::string type = original_.cell_type(i);
+    if ((type == "code" || type == "markdown") && !blank(original_.source(i))) status_[i] = Status::pending;
+  }
+  if (status_.empty()) throw std::runtime_error("This notebook has no cells to type");
+
+  read_scope();
 
   const json record = store_.session(output_);
   if (output_exists() && record.value("input_hash", "") == input_hash_ && record.contains("cells")) {
-    for (const auto& item : record["cells"].items())
-      if (item.value() == "typed") ++resumable_done_;
+    for (const auto& entry : status_)
+      if (in_scope(entry.first) && record["cells"].value(std::to_string(entry.first), "") == "typed") ++resumable_done_;
     const bool has_position = record.contains("positions") && !record["positions"].empty();
-    resumable_ = resumable_done_ < status_.size() && (!record["cells"].empty() || has_position);
+    resumable_ = resumable_done_ < cells_in_scope() && (!record["cells"].empty() || has_position);
   }
+}
+
+void Session::read_scope() {
+  const json settings = store_.settings();
+  scope_ = settings.contains("scope") && settings["scope"].is_string() ? settings["scope"].get<std::string>() : "all";
+  bool any = false;
+  for (const auto& entry : status_) any = any || in_scope(entry.first);
+  if (!any) scope_ = "all";
+}
+
+bool Session::in_scope(std::size_t cell) const {
+  return scope_ == "all" || original_.cell_type(cell) == scope_;
+}
+
+std::size_t Session::cells_in_scope() const {
+  std::size_t count = 0;
+  for (const auto& entry : status_)
+    if (in_scope(entry.first)) ++count;
+  return count;
 }
 
 bool Session::output_exists() const {
@@ -147,7 +182,8 @@ void Session::resume() {
   }
   if (record.contains("positions") && record["positions"].is_object())
     for (const auto& item : record["positions"].items())
-      if (item.value().is_number_integer()) positions_[std::stoul(item.key())] = item.value().get<std::int64_t>();
+      if (item.value().is_number_integer() && status_.count(std::stoul(item.key())))
+        set_position(std::stoul(item.key()), item.value().get<std::int64_t>());
   if (record.contains("totals") && record["totals"].is_object()) {
     const json& totals = record["totals"];
     totals_.keys = totals.value("keys", std::int64_t{0});
@@ -157,8 +193,8 @@ void Session::resume() {
   }
 }
 
-void Session::require_code_cell(std::size_t cell) const {
-  if (!status_.count(cell)) throw std::runtime_error("That cell isn't a code cell");
+void Session::require_typable(std::size_t cell) const {
+  if (!status_.count(cell)) throw std::runtime_error("That cell can't be typed");
 }
 
 void Session::add(const Totals& added) {
@@ -168,39 +204,55 @@ void Session::add(const Totals& added) {
   totals_.milliseconds += std::max<std::int64_t>(0, added.milliseconds);
 }
 
+// The file holds finished cells, the typed part of unfinished ones, and the
+// original text of everything not started.
+void Session::write_output(const Notebook& finished, const std::map<std::size_t, std::int64_t>& positions) const {
+  Notebook result = finished;
+  for (const auto& entry : positions)
+    result.set_typed_source(entry.first, beginning(original_.source(entry.first), entry.second));
+  result.save(output_);
+}
+
 void Session::complete(std::size_t cell, const std::string& typed, const Totals& added) {
-  require_code_cell(cell);
+  require_typable(cell);
   if (typed != original_.source(cell))
     throw std::runtime_error("The typed code doesn't match this cell yet");
   // Save before recording the cell as done, so a failed save can be retried.
   Notebook next = working_;
   next.set_typed_source(cell, typed);
-  next.save(output_);
+  std::map<std::size_t, std::int64_t> positions = positions_;
+  positions.erase(cell);
+  write_output(next, positions);
   working_ = std::move(next);
+  positions_ = std::move(positions);
   status_[cell] = Status::typed;
-  positions_.erase(cell);
   add(added);
   save_progress();
 }
 
 void Session::skip(std::size_t cell) {
-  require_code_cell(cell);
-  working_.save(output_);
+  require_typable(cell);
+  std::map<std::size_t, std::int64_t> positions = positions_;
+  positions.erase(cell);
+  write_output(working_, positions);
+  positions_ = std::move(positions);
   if (status_[cell] != Status::typed) status_[cell] = Status::skipped;
-  positions_.erase(cell);
   save_progress();
 }
 
-void Session::set_position(std::size_t cell, std::int64_t position, const Totals& added) {
-  require_code_cell(cell);
+void Session::set_position(std::size_t cell, std::int64_t position) {
+  require_typable(cell);
   if (status_[cell] == Status::typed) return;
-  if (position > 0) positions_[cell] = position;
-  else positions_.erase(cell);
-  add(added);
+  if (position > 0) {
+    positions_[cell] = position;
+    status_[cell] = Status::pending;  // a skipped cell that was taken up again
+  } else {
+    positions_.erase(cell);
+  }
 }
 
 void Session::save() {
-  working_.save(output_);
+  write_output(working_, positions_);
   save_progress();
 }
 
@@ -236,6 +288,8 @@ json Session::describe() const {
               {"output", output_.u8string()},
               {"name", input_.filename().u8string()},
               {"outputName", output_.filename().u8string()},
+              {"outputFolder", output_.parent_path().u8string()},
+              {"scope", scope_},
               {"language", original_.language()},
               {"cells", cells},
               {"totals",

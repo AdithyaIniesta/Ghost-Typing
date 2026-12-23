@@ -110,12 +110,21 @@ class App {
                           {"outputName", session_->output().filename().u8string()},
                           {"resumable", session_->can_resume()},
                           {"done", session_->resumable_done()},
-                          {"total", session_->code_cells()}};
+                          {"total", session_->cells_in_scope()}};
     } else if (session_) {
       result["screen"] = "typing";
       result["session"] = session_->describe();
     }
     return result;
+  }
+
+  // Takes over how far each unfinished cell got, then writes the output file.
+  void save_progress(const json& body) {
+    if (body.contains("positions") && body["positions"].is_object())
+      for (const auto& item : body["positions"].items())
+        session_->set_position(std::stoul(item.key()), item.value().get<std::int64_t>());
+    session_->add(totals_from(body));
+    session_->save();
   }
 
   using Action = std::function<json(const json&)>;
@@ -209,14 +218,9 @@ class App {
       return json{{"saved", true}};
     });
 
-    // Saves the place in the current cell; "quit" also ends the program.
+    // Saves what has been typed so far; "quit" also ends the program.
     on_post("/api/save", [this](const json& body) {
-      if (session_ && !waiting_for_choice_) {
-        if (body.contains("cell"))
-          session_->set_position(body["cell"].get<std::size_t>(), body.value("position", std::int64_t{0}),
-                                 totals_from(body));
-        session_->save();
-      }
+      if (session_ && !waiting_for_choice_) save_progress(body);
       if (body.value("quit", false)) {
         std::thread([this] {
           std::this_thread::sleep_for(std::chrono::milliseconds(600));
@@ -224,6 +228,11 @@ class App {
         }).detach();
       }
       return json{{"saved", true}};
+    });
+
+    on_post("/api/rescope", [this](const json&) {
+      if (session_) session_->read_scope();
+      return state();
     });
 
     on_post("/api/home", [this](const json&) {
@@ -243,15 +252,11 @@ class App {
       return json::object();
     });
 
-    // Sent while the window closes. May carry the place in the current cell.
+    // Sent while the window closes, with anything typed since the last save.
     on_post("/api/bye", [this](const json& body) {
       closing_ = true;
       last_contact_ = Clock::now().time_since_epoch().count();
-      if (session_ && !waiting_for_choice_ && body.contains("cell")) {
-        session_->set_position(body["cell"].get<std::size_t>(), body.value("position", std::int64_t{0}),
-                               totals_from(body));
-        session_->save();
-      }
+      if (session_ && !waiting_for_choice_ && body.contains("positions")) save_progress(body);
       return json::object();
     });
   }
