@@ -1,5 +1,6 @@
 #include "platform.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -16,6 +17,27 @@
 namespace fs = std::filesystem;
 
 namespace platform {
+
+fs::path find_program(const std::string& name) {
+  const char* path = std::getenv("PATH");
+  if (!path) return {};
+#ifdef _WIN32
+  const char separator = ';';
+  const std::string file = name + ".exe";
+#else
+  const char separator = ':';
+  const std::string file = name;
+#endif
+  const std::string all = path;
+  std::error_code error;
+  for (std::size_t start = 0; start <= all.size();) {
+    const std::size_t end = std::min(all.find(separator, start), all.size());
+    const fs::path candidate = fs::path(all.substr(start, end - start)) / file;
+    if (end > start && fs::is_regular_file(candidate, error)) return candidate;
+    start = end + 1;
+  }
+  return {};
+}
 
 std::string random_token() {
   static const char digits[] = "0123456789abcdef";

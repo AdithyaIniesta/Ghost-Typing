@@ -48,6 +48,7 @@ class Project {
   // Bigger projects are typed one group (a file, a chapter) at a time.
   virtual std::string group() const { return ""; }
   virtual void open_group(const std::string&) {}
+  virtual void restart_group(const std::string&) {}  // empties it, to type it again
   virtual void settings_changed() {}
 
   virtual void complete(std::size_t cell, const std::string& typed, const Totals& added) = 0;

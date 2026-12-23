@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(ghost_type VERSION 1.3.0 LANGUAGES CXX)
+project(ghost_type VERSION 2.0.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -91,3 +91,5 @@ else()
 endif()
 
 add_ghost_program(ghost_type notebook)
+add_ghost_program(ghost_code code)
+add_ghost_program(ghost_novel novel)

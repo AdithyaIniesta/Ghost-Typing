@@ -1,3 +1,6 @@
 *.bat -text
 *.woff2 binary
 *.tar.* binary
+*.zip binary
+*.ttf binary
+*.pdf binary

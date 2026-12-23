@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Ghost Type installer
+title Ghost Type, Code and Novel installer
 
 rem ---------------------------------------------------------------------------
-rem Double-click this file. It builds Ghost Type and installs it for your
-rem Windows user. No administrator rights are needed.
+rem Double-click this file. It builds Ghost Type, Ghost Code and Ghost Novel and
+rem installs them for your Windows user. No administrator rights are needed.
 rem
 rem It uses Visual Studio or MinGW if you have them. If not, it downloads a
 rem portable compiler (GCC, CMake and Ninja in one zip, checked by SHA-256).
@@ -19,13 +19,16 @@ set "TOOLCHAIN_DIR=%INSTALL_DIR%\toolchain"
 set "TOOLCHAIN_ZIP=%INSTALL_DIR%\toolchain.zip"
 set "TOOLCHAIN_URL=https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-ucrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64ucrt-14.0.0-r3.zip"
 set "TOOLCHAIN_SHA256=3c69305081e4a647144339a936244fcf7d3d9e558319e1ad7be2cd2886d4b6a1"
-set "BUILT_EXE="
+set "ENGINE_URL=https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic@0.16.9/tectonic-0.16.9-x86_64-pc-windows-msvc.zip"
+set "ENGINE_SHA256=131a24604785a9600989a3d91225f597df52ac06f00aeffe86fd529f99ee5cdd"
+set "ENGINE_ZIP=%INSTALL_DIR%\engine.zip"
+set "BUILT_DIR="
 set "QUIET="
 if /i "%~1"=="/quiet" set "QUIET=1"
 
 echo.
-echo  Ghost Type installer
-echo  --------------------
+echo  Ghost Type, Ghost Code and Ghost Novel
+echo  --------------------------------------
 echo.
 
 if not exist "%SOURCE_DIR%\CMakeLists.txt" goto :not_extracted
@@ -35,38 +38,52 @@ if not exist "%INSTALL_DIR%" goto :cannot_write
 
 call :find_tools
 if defined HAVE_MSVC call :build_msvc
-if defined BUILT_EXE goto :install
+if defined BUILT_DIR goto :install
 if defined HAVE_MINGW call :build_mingw
-if defined BUILT_EXE goto :install
+if defined BUILT_DIR goto :install
 
 echo  [1/3] No ready-to-use C++ compiler was found on this PC.
 echo        A portable one will be used. It doesn't change your system.
 call :get_toolchain
 if errorlevel 1 goto :no_toolchain
 call :build_portable
-if not defined BUILT_EXE goto :build_failed
+if not defined BUILT_DIR goto :build_failed
 
 :install
 echo  [3/3] Installing to "%INSTALL_DIR%"
-copy /y "%BUILT_EXE%" "%INSTALL_DIR%\ghost_type.exe" >nul
+copy /y "%BUILT_DIR%\ghost_type.exe" "%INSTALL_DIR%\ghost_type.exe" >nul
+if errorlevel 1 goto :copy_failed
+copy /y "%BUILT_DIR%\ghost_code.exe" "%INSTALL_DIR%\ghost_code.exe" >nul
+if errorlevel 1 goto :copy_failed
+copy /y "%BUILT_DIR%\ghost_novel.exe" "%INSTALL_DIR%\ghost_novel.exe" >nul
 if errorlevel 1 goto :copy_failed
 copy /y "%SOURCE_DIR%\examples\sample.ipynb" "%INSTALL_DIR%\sample.ipynb" >nul
+copy /y "%SOURCE_DIR%\examples\sample.pdf" "%INSTALL_DIR%\sample.pdf" >nul
+xcopy /e /i /y /q "%SOURCE_DIR%\examples\sample-code" "%INSTALL_DIR%\sample-code" >nul
+xcopy /e /i /y /q "%SOURCE_DIR%\novel\latex" "%INSTALL_DIR%\latex" >nul
 copy /y "%SOURCE_DIR%\uninstall.bat" "%INSTALL_DIR%\uninstall.bat" >nul
 
 "%INSTALL_DIR%\ghost_type.exe" --version >nul
 if errorlevel 1 goto :does_not_run
+"%INSTALL_DIR%\ghost_code.exe" --version >nul
+if errorlevel 1 goto :does_not_run
+"%INSTALL_DIR%\ghost_novel.exe" --version >nul
+if errorlevel 1 goto :does_not_run
+call :get_engine
 
 call :add_to_path
 call :make_shortcuts
 
 echo.
-echo  Done. Ghost Type is installed.
+echo  Done. Three programs are installed:
 echo.
-echo    Start it from the desktop or the Start menu, or in a new terminal type:
-echo      ghost_type my_notebook.ipynb
+echo    Ghost Type    Jupyter notebooks       ghost_type my_notebook.ipynb
+echo    Ghost Code    folders of code         ghost_code C:\code\ORB_SLAM3
+echo    Ghost Novel   PDF novels to LaTeX     ghost_novel my_novel.pdf
+echo.
+echo    Start them from the desktop or the Start menu, or in a new terminal.
 echo.
 if defined QUIET exit /b 0
-start "" "%INSTALL_DIR%\ghost_type.exe"
 pause
 exit /b 0
 
@@ -100,18 +117,18 @@ exit /b 0
 
 
 rem ---------------------------------------------------------------------------
-rem Builds. Each sets BUILT_EXE when it works; if not, the next one is tried.
+rem Builds. Each sets BUILT_DIR when it works; if not, the next one is tried.
 rem ---------------------------------------------------------------------------
 :build_msvc
 echo  [1/3] Found Visual Studio C++ tools.
-echo  [2/3] Building. This takes a minute or two.
+echo  [2/3] Building. This takes two or three minutes.
 set "BUILD_DIR=%BUILD_ROOT%\msvc"
 call :clean_build
 "%CMAKE_EXE%" -S "%SOURCE_DIR%" -B "%BUILD_DIR%" -A x64 >"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 goto :build_msvc_failed
 "%CMAKE_EXE%" --build "%BUILD_DIR%" --config Release --parallel >>"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 goto :build_msvc_failed
-if exist "%BUILD_DIR%\Release\ghost_type.exe" set "BUILT_EXE=%BUILD_DIR%\Release\ghost_type.exe"
+if exist "%BUILD_DIR%\Release\ghost_novel.exe" set "BUILT_DIR=%BUILD_DIR%\Release"
 exit /b 0
 :build_msvc_failed
 echo        That didn't work with Visual Studio. Trying another compiler.
@@ -119,21 +136,21 @@ exit /b 0
 
 :build_mingw
 echo  [1/3] Found MinGW g++.
-echo  [2/3] Building. This takes a minute or two.
+echo  [2/3] Building. This takes two or three minutes.
 set "BUILD_DIR=%BUILD_ROOT%\mingw"
 call :clean_build
 "%CMAKE_EXE%" -S "%SOURCE_DIR%" -B "%BUILD_DIR%" -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ >"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 goto :build_mingw_failed
 "%CMAKE_EXE%" --build "%BUILD_DIR%" --parallel 4 >>"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 goto :build_mingw_failed
-if exist "%BUILD_DIR%\ghost_type.exe" set "BUILT_EXE=%BUILD_DIR%\ghost_type.exe"
+if exist "%BUILD_DIR%\ghost_novel.exe" set "BUILT_DIR=%BUILD_DIR%"
 exit /b 0
 :build_mingw_failed
 echo        That didn't work with the installed MinGW. Trying another compiler.
 exit /b 0
 
 :build_portable
-echo  [2/3] Building. This takes a minute or two.
+echo  [2/3] Building. This takes two or three minutes.
 set "BUILD_DIR=%BUILD_ROOT%\portable"
 call :clean_build
 set "TOOL_BIN=%TOOLCHAIN_DIR%\mingw64\bin"
@@ -142,7 +159,7 @@ set "PATH=%TOOL_BIN%;%PATH%"
 if errorlevel 1 exit /b 0
 "%TOOL_BIN%\cmake.exe" --build "%BUILD_DIR%" >>"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 exit /b 0
-if exist "%BUILD_DIR%\ghost_type.exe" set "BUILT_EXE=%BUILD_DIR%\ghost_type.exe"
+if exist "%BUILD_DIR%\ghost_novel.exe" set "BUILT_DIR=%BUILD_DIR%"
 exit /b 0
 
 :clean_build
@@ -180,6 +197,29 @@ exit /b 1
 
 
 rem ---------------------------------------------------------------------------
+rem LaTeX engine for Ghost Novel (Tectonic, a single program). The LaTeX files
+rem and fonts it needs are in this project, so Render works offline.
+rem ---------------------------------------------------------------------------
+:get_engine
+if exist "%INSTALL_DIR%\latex\tectonic.exe" exit /b 0
+echo        Downloading the LaTeX engine for Ghost Novel, 20 MB.
+curl.exe --insecure --ssl-no-revoke -L --fail --retry 3 --progress-bar -o "%ENGINE_ZIP%" "%ENGINE_URL%"
+if errorlevel 1 goto :no_engine
+certutil -hashfile "%ENGINE_ZIP%" SHA256 | findstr /i "%ENGINE_SHA256%" >nul
+if errorlevel 1 goto :no_engine
+"%SystemRoot%\System32\tar.exe" -xf "%ENGINE_ZIP%" -C "%INSTALL_DIR%\latex"
+if errorlevel 1 goto :no_engine
+if not exist "%INSTALL_DIR%\latex\tectonic.exe" goto :no_engine
+del "%ENGINE_ZIP%"
+exit /b 0
+:no_engine
+if exist "%ENGINE_ZIP%" del "%ENGINE_ZIP%"
+echo        Note: The LaTeX engine couldn't be downloaded. Everything works except
+echo        Render in Ghost Novel. Run install.bat again later to add it.
+exit /b 0
+
+
+rem ---------------------------------------------------------------------------
 rem PATH is edited in the registry because setx cuts it off at 1024 letters.
 rem setx then stores GHOST_TYPE_HOME, which also tells Windows to reload it.
 rem ---------------------------------------------------------------------------
@@ -190,8 +230,8 @@ setx GHOST_TYPE_HOME "%INSTALL_DIR%" >nul
 exit /b 0
 
 :make_shortcuts
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; foreach ($f in 'Desktop','Programs') { $l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($f)) 'Ghost Type.lnk')); $l.TargetPath=Join-Path $env:INSTALL_DIR 'ghost_type.exe'; $l.WorkingDirectory=$env:INSTALL_DIR; $l.Description='Type over the code in a Jupyter notebook'; $l.Save() }"
-if errorlevel 1 echo        Note: The shortcuts couldn't be made. Start ghost_type.exe from "%INSTALL_DIR%".
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; foreach ($p in @('Ghost Type','ghost_type'),@('Ghost Code','ghost_code'),@('Ghost Novel','ghost_novel')) { foreach ($f in 'Desktop','Programs') { $l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($f)) ($p[0]+'.lnk'))); $l.TargetPath=Join-Path $env:INSTALL_DIR ($p[1]+'.exe'); $l.WorkingDirectory=$env:INSTALL_DIR; $l.Save() } }"
+if errorlevel 1 echo        Note: The shortcuts couldn't be made. Start the programs from "%INSTALL_DIR%".
 exit /b 0
 
 
@@ -235,17 +275,17 @@ echo  The whole log: "%BUILD_ROOT%\install.log"
 goto :failed
 
 :copy_failed
-echo  ghost_type.exe couldn't be replaced. Close Ghost Type, then run this again.
+echo  A program couldn't be replaced. Close all Ghost windows, then run this again.
 goto :failed
 
 :does_not_run
-echo  The program was built, but Windows or your antivirus didn't let it start:
-echo    "%INSTALL_DIR%\ghost_type.exe"
+echo  The programs were built, but Windows or your antivirus didn't let one start.
+echo  They are in "%INSTALL_DIR%"
 goto :failed
 
 :failed
 echo.
-echo  Ghost Type was not installed.
+echo  Nothing was installed.
 echo.
 if not defined QUIET pause
 exit /b 1

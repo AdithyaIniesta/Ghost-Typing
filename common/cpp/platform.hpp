@@ -27,6 +27,9 @@ void open_window(const std::string& url);
 void show_in_folder(const std::filesystem::path& file);
 std::string random_token();
 
+// Looks for an installed program, as a terminal would. Empty if not found.
+std::filesystem::path find_program(const std::string& name);
+
 // Runs a program without a window and waits. `output` gets what it printed.
 // Returns its exit code, or -1 if it couldn't start or took too long.
 int run_hidden(const std::filesystem::path& program, const std::vector<std::string>& arguments,

@@ -43,6 +43,7 @@ Object.assign(app, {
     isMarkdown(cell)
       ? classifyBy(text, /(^#{1,6} .*)|(`[^`]+`)|(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)|(\*\*[^*\n]+\*\*)/gm, ["call", "text", "number", "word"])
       : classifyCode(text, "#"),
+  hangs: (cell) => !isMarkdown(cell),
   notes: notesAbove,
   screens: { changes: showChanges },
 });

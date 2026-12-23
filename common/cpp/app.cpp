@@ -261,6 +261,13 @@ class App {
       return state();
     });
 
+    on_post("/api/restart", [this](const json& body) {
+      Project& project = typing(body);
+      save_progress(project, body);
+      project.restart_group(body.at("open").get<std::string>());
+      return state();
+    });
+
     on_post("/api/rescope", [this](const json&) {
       if (project_ && project_->ready()) {
         project_->settings_changed();

@@ -15,8 +15,10 @@ const app = {
   settings: [],                                     // {key, label, options: [[value, text], ...]}
   screens: {},                                      // name -> function(data), for extra screens
   cellName: (cell) => `Cell ${cell.number}`,        // in the bar at the bottom
+  outputHasEnding: true,                            // a file with an ending, or a folder
   mapMark: () => "",                                // after the number in the map
   mapClass: () => "",
+  hangs: () => true,                                // long lines continue under their own beginning
   notes: () => [],                                  // elements shown above the text
   classify: () => [],                               // syntax colour of every character
   accepts: (letter, wanted) => letter === wanted,   // may a key stand for this character?
@@ -176,7 +178,9 @@ function startTyping(opened) {
     number.className = "number";
     number.textContent = cell.number + app.mapMark(cell);
     button.append(number);
-    cell.bars = cell.source.split("\n").map((line) => {
+    const lines = cell.source.split("\n");
+    cell.linesPerBar = Math.ceil(lines.length / (app.mostBars || Infinity)) || 1;
+    cell.bars = lines.filter((line, i) => i % cell.linesPerBar === 0).map((line) => {
       const bar = document.createElement("i");
       const indent = line.length - line.trimStart().length;
       bar.style.marginLeft = Math.min(indent * 1.6, 60) + "%";
@@ -196,7 +200,9 @@ function startTyping(opened) {
   show("typing");
   if (opened.notice) toast(opened.notice);
   const next = typingCells.find((cell) => cell.status === "pending");
-  if (next) openCell(next); else showFinished();
+  if (next) openCell(next);
+  else if (opened.groups) showGroupDone();
+  else showFinished();
 }
 
 function drawMapCell(cell) {
@@ -204,8 +210,8 @@ function drawMapCell(cell) {
   cell.button.className = [cell.status, app.mapClass(cell), active ? "current" : ""].join(" ").trim();
   cell.button.disabled = cell.status === "typed";
   cell.button.setAttribute("aria-label", `${app.cellName(cell)}, ${cell.status === "pending" ? "not typed yet" : cell.status}`);
-  const done = cell.status === "typed" ? cell.bars.length : active ? current.line : cell.linesDone || 0;
-  cell.bars.forEach((bar, i) => { bar.className = i < done ? "on" : ""; });
+  const done = cell.status === "typed" ? cell.bars.length * cell.linesPerBar : active ? current.line : cell.linesDone || 0;
+  cell.bars.forEach((bar, i) => { bar.className = (i + 1) * cell.linesPerBar <= done || (done > 0 && done >= cell.bars.length * cell.linesPerBar) ? "on" : ""; });
 }
 
 /* ---------- One cell ---------- */
@@ -290,6 +296,12 @@ function drawCode() {
       line = document.createElement("div");
       line.className = "line";
       lines.push(line);
+      // A long line continues under its own beginning.
+      const indent = /^[ \t]*/.exec(text.slice(i, i + 200))[0].replace(/\t/g, "    ").length + 2;
+      if (app.hangs(current.cell)) {
+        line.style.paddingLeft = `${indent}ch`;
+        line.style.textIndent = `-${indent}ch`;
+      }
     }
     const span = document.createElement("span");
     span.className = "c" + (kinds[i] ? " k-" + kinds[i] : "");
@@ -581,6 +593,30 @@ function finishGroup() {
   showFinished();
 }
 
+/** A finished file or chapter was opened: say so, and offer to type it again. */
+function showGroupDone() {
+  const group = session.groups.find((entry) => entry.id === session.group);
+  const heading = document.createElement("h2");
+  const text = document.createElement("p");
+  const again = document.createElement("button");
+  const skipped = typingCells.filter((cell) => cell.status === "skipped").length;
+  heading.textContent = `${group.name} is finished`;
+  text.textContent = skipped
+    ? `${skipped} of ${typingCells.length} ${app.words.cells} were skipped. Click one on the left to type it.`
+    : app.words.groupDone;
+  again.type = "button";
+  again.textContent = "Type it again";
+  again.onclick = () => attempt(async () => {
+    const state = await call("restart", { ...progress(), open: group.id });
+    clearCarried();
+    apply(state);
+  });
+  $("notes").replaceChildren(heading, text, again);
+  $("code").replaceChildren();
+  $("stat-cell").textContent = "Finished";
+  $("stat-hint").textContent = "";
+}
+
 function drawGroups() {
   $("groups").hidden = !session.groups;
   if (session.groups) app.drawGroups($("groups"));
@@ -621,14 +657,14 @@ function drawLocation(element, file = session) {
 }
 
 async function saveNow() {
-  if (!current || busy || closed) return;
+  if (!session || busy || closed) return;
   busy = true;
   const run = current;
   const body = progress();
   const saved = await attempt(() => call("save", body), saveNow);
   busy = false;
   if (!saved) return;
-  markSent(run);
+  if (run) markSent(run); else clearCarried();
   addTotals(body.added);
   const done = typingCells.filter((cell) => cell.status === "typed").length;
   const parts = typingCells.filter((cell) => body.positions[cell.index] > 0).map((cell) => cell.number);
@@ -670,7 +706,8 @@ function toast(message) {
 
 function showFinished() {
   const skipped = typingCells.filter((cell) => cell.status === "skipped").length;
-  const typedCells = typingCells.length - skipped;
+  const grouped = session.groups && session.groups.filter((group) => group.typable);
+  const typedCells = grouped ? grouped.filter((group) => group.state === "done").length : typingCells.length - skipped;
   const { keys, errors, characters, milliseconds } = session.totals;
   $("finished-title").textContent = skipped ? app.words.end : app.words.allTyped;
   $("finished-text").textContent = skipped ? `Saved. ${skipped} skipped.` : "Saved.";
@@ -679,7 +716,7 @@ function showFinished() {
   const rows = [
     ["words per minute", speed(characters, milliseconds)],
     ["accuracy", accuracy(keys, errors)],
-    [`${app.words.cells} typed`, typedCells],
+    [grouped ? `${app.words.groups} finished` : `${app.words.cells} typed`, typedCells],
     ["typing time", minutes < 1 ? "<1 min" : `${minutes} min`],
   ];
   $("finished-stats").replaceChildren(...rows.map(([label, value]) => {
@@ -691,7 +728,7 @@ function showFinished() {
     row.append(term, detail);
     return row;
   }));
-  $("type-skipped").hidden = skipped === 0;
+  $("type-skipped").hidden = skipped === 0 || Boolean(grouped);
   show("finished");
   $("reveal").focus();
 }
@@ -854,7 +891,9 @@ $("create-browse").onclick = async () => {
   $("create-browse").disabled = true;
   await attempt(async () => {
     const { path } = await call("choose-file", createdFile());
-    if (path) await createFile({ path });
+    if (!path) return;
+    if (app.outputHasEnding) await createFile({ path });
+    else $("create-folder").value = path; // a folder to put the new one in
   });
   $("create-browse").disabled = false;
 };

@@ -181,13 +181,17 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
 #toast.show { opacity: 1; }
 
 #status {
-  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 26px;
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px;
   background: var(--rail); border-top: 1.5px solid var(--rule); padding: 10px 22px;
 }
 #status b { font: 700 21px "JetBrains Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
 #stat-cell { font-weight: 600; }
 #stat-hint { color: var(--cursor); font-weight: 600; }
-.gap { flex: 1; }
+.gap { flex: 1; margin: 0 -20px 0 0; }
+#status button { padding: 6px 10px; font-size: 18px; }
+#status > span { white-space: nowrap; }
+#stat-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1500px) { #status kbd { display: none; } }
 
 #problem {
   position: fixed; z-index: 5; inset: 0 0 auto; display: flex; align-items: center; gap: 14px;
