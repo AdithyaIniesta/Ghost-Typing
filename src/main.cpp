@@ -21,7 +21,7 @@ const char* const kUsage =
     "Usage:\n"
     "  ghost_type                                open the start screen\n"
     "  ghost_type <input.ipynb> [output.ipynb]   type a notebook\n\n"
-    "The default output is <input>_typed.ipynb, next to the input.\n\n"
+    "Without an output, Ghost Type asks you to create a file for your typing.\n\n"
     "Options:\n"
     "  --no-browser    print the address instead of opening a window\n"
     "  --port <n>      use this port instead of a free one\n"
@@ -72,9 +72,8 @@ int main(int argc, char** argv) {
     Store store(platform::data_folder());
     std::unique_ptr<Session> session;
     if (!files.empty()) {
-      const fs::path input = fs::u8path(files[0]);
-      const fs::path output = files.size() == 2 ? fs::u8path(files[1]) : Session::default_output(input);
-      session = std::make_unique<Session>(input, output, store);
+      session = std::make_unique<Session>(fs::u8path(files[0]), store);
+      if (files.size() == 2) session->request_output(fs::u8path(files[1]));
     }
     return run_server(store, std::move(session), options);
   } catch (const std::exception& error) {

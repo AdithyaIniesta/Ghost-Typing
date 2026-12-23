@@ -2,10 +2,10 @@
 
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("t") || "";
-const screens = ["home", "choice", "typing", "finished", "ended"];
+const screens = ["home", "choice", "create", "typing", "finished", "ended"];
 const PAUSE_LIMIT = 5000; // longer gaps between keys count as reading, not typing
 
-const defaults = { theme: "blueprint", ink: "green", typo: "backspace", scope: "all", size: 24 };
+const defaults = { theme: "blueprint", ink: "green", line: "auto", typo: "backspace", scope: "all", size: 24 };
 let settings = { ...defaults };
 let session = null;   // what the program told us about the notebook
 let typingCells = [];   // only the cells that are typed
@@ -67,6 +67,7 @@ function apply(state) {
   current = null;
   if (state.screen === "typing") startTyping(state.session);
   else if (state.screen === "choice") showChoice(state.choice);
+  else if (state.screen === "create") showCreate(state.create);
   else showHome(state);
 }
 
@@ -114,13 +115,23 @@ function openNotebook(path) {
 
 function showChoice(choice) {
   $("choice-title").textContent = choice.name;
-  $("choice-text").textContent = choice.resumable
-    ? `You've finished ${choice.done} of ${choice.total} cells. Starting over replaces ${choice.outputName}.`
-    : `${choice.outputName} already exists. Typing this notebook again replaces it.`;
-  $("choice-resume").hidden = !choice.resumable;
-  $("choice-fresh").classList.toggle("primary", !choice.resumable);
+  $("choice-text").textContent = `You've finished ${choice.done} of ${choice.total} cells. Continue in the same file, or create a new one.`;
+  drawLocation($("choice-location"), choice);
   show("choice");
+  $("choice-resume").focus();
 }
+
+function showCreate(file) {
+  $("create-text").textContent = `It will hold only what you type from ${file.name}, and it's saved after every cell.`;
+  $("create-name").value = file.outputName;
+  $("create-folder").value = file.outputFolder;
+  show("create");
+  $("create-name").focus();
+  $("create-name").setSelectionRange(0, file.outputName.length - ".ipynb".length);
+}
+
+const createdFile = () => ({ name: $("create-name").value.trim(), folder: $("create-folder").value.trim() });
+const createFile = (body) => attempt(async () => apply(await call("create", body)));
 
 const choose = (resume) => attempt(async () => apply(await call("choose", { resume })));
 const goHome = () => attempt(async () => apply(await call("home")));
@@ -207,6 +218,7 @@ function openCell(cell) {
     errors: 0,
     milliseconds: 0,
     lastKey: 0,
+    jumped: true,          // just arrived on a line without pressing Enter
     sent: { keys: 0, errors: 0, characters: 0, milliseconds: 0 },
   };
   if (leaving && leaving.cell !== cell) drawMapCell(leaving.cell);
@@ -296,12 +308,26 @@ const shownWrong = (letter) => (letter === "\n" ? "\u21B5" : letter === " " ? "\
 function settle(i) { current.spans[i].classList.add("ok"); }
 function unsettle(i) { current.spans[i].classList.remove("ok"); }
 
-/** Fills what nobody should have to type: indentation and letters no keyboard has. */
+/** Where the next line starts if nothing visible is left on this one, otherwise 0. */
+function lineEnd(from) {
+  const { text } = current;
+  let end = from;
+  while (end < text.length && isBlank(text[end])) end += 1;
+  return text[end] === "\n" ? end + 1 : 0;
+}
+
+/** Fills what nobody should have to type: line ends, indentation and letters no keyboard has. */
 function fillForward() {
   const { text, filled } = current;
   for (;;) {
     const i = current.at;
     if (i >= text.length) return;
+    const next = settings.line === "auto" ? lineEnd(i) : 0;
+    if (next) {
+      for (; current.at < next; current.at += 1) { filled[current.at] = 1; settle(current.at); }
+      current.jumped = true;
+      continue;
+    }
     const lineStart = i === 0 || text[i - 1] === "\n" || (filled[i - 1] && isBlank(text[i - 1]));
     const indentation = isBlank(text[i]) && lineStart;
     if (!indentation && !isUntypable(text[i]) && !current.given[i]) return;
@@ -318,16 +344,16 @@ function typed(letter) {
     return;
   }
   const { text } = current;
+  // Enter or Space out of habit after the line changed by itself isn't a typo.
+  if (current.jumped && (letter === "\n" || letter === " ") && letter !== text[current.at]) return;
+  current.jumped = false;
   tick();
   current.keys += 1;
 
   // Invisible spaces at the end of a line are filled when Enter is pressed.
-  if (letter === "\n" && text[current.at] !== "\n") {
-    let end = current.at;
-    while (end < text.length && isBlank(text[end])) end += 1;
-    if (end > current.at && text[end] === "\n") {
-      for (; current.at < end; current.at += 1) { current.filled[current.at] = 1; settle(current.at); }
-    }
+  if (letter === "\n") {
+    const end = lineEnd(current.at) - 1;
+    for (; current.at < end; current.at += 1) { current.filled[current.at] = 1; settle(current.at); }
   }
 
   if (letter === text[current.at]) {
@@ -368,6 +394,7 @@ function erase(wholeWord) {
     afterKey();
     return;
   }
+  current.jumped = false;
   const { text, filled } = current;
   const back = () => {
     let i = current.at;
@@ -496,7 +523,7 @@ async function skipCell() {
   run.cell.status = "skipped";
   run.at = 0;
   run.line = 0;
-  toast(`Cell ${run.cell.number} skipped: original code kept`);
+  toast(`Cell ${run.cell.number} skipped`);
   nextCell();
 }
 
@@ -526,11 +553,11 @@ function progress() {
   return { positions, added: current ? measure(current) : carried };
 }
 
-function drawLocation(element) {
+function drawLocation(element, file = session) {
   const name = document.createElement("strong");
   const folder = document.createElement("span");
-  name.textContent = session.outputName;
-  folder.textContent = session.outputFolder;
+  name.textContent = file.outputName;
+  folder.textContent = file.outputFolder;
   element.replaceChildren(name, folder);
 }
 
@@ -563,7 +590,7 @@ async function saveAndQuit() {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   $("ended-title").textContent = session ? "Saved" : "Ghost Type has stopped";
   $("ended-text").textContent = session
-    ? "Open the notebook again to continue where you stopped."
+    ? "What you typed is in this file. Open the notebook again to continue where you stopped."
     : "Start it again whenever you want to type.";
   $("ended-location").hidden = !session;
   if (session) drawLocation($("ended-location"));
@@ -698,6 +725,7 @@ function applySettings() {
   document.documentElement.style.setProperty("--code-size", settings.size + "px");
   $("set-theme").value = settings.theme;
   $("set-ink").value = settings.ink;
+  $("set-line").value = settings.line;
   $("set-typo").value = settings.typo;
   $("set-scope").value = settings.scope;
   $("set-size").value = settings.size;
@@ -706,6 +734,7 @@ $("settings").addEventListener("input", () => {
   settings = {
     theme: $("set-theme").value,
     ink: $("set-ink").value,
+    line: $("set-line").value,
     typo: $("set-typo").value,
     scope: $("set-scope").value,
     size: Number($("set-size").value),
@@ -716,7 +745,11 @@ let scopeBefore = "all";
 $("settings").addEventListener("close", () => {
   attempt(async () => {
     await call("settings", settings);
-    if (!session || settings.scope === scopeBefore) return;
+    if (!session) return;
+    if (settings.scope === scopeBefore) {
+      if (current && current.wrong === null) { fillForward(); drawCursor(); }
+      return;
+    }
     // Another choice of cells: keep what's typed, then lay the notebook out again.
     await call("save", progress());
     carried = { keys: 0, errors: 0, characters: 0, milliseconds: 0 };
@@ -741,6 +774,16 @@ $("choice-resume").onclick = () => choose(true);
 $("choice-fresh").onclick = () => choose(false);
 $("choice-back").onclick = goHome;
 $("another").onclick = goHome;
+$("create-back").onclick = goHome;
+$("create-form").onsubmit = (event) => { event.preventDefault(); createFile(createdFile()); };
+$("create-browse").onclick = async () => {
+  $("create-browse").disabled = true;
+  await attempt(async () => {
+    const { path } = await call("choose-file", createdFile());
+    if (path) await createFile({ path });
+  });
+  $("create-browse").disabled = false;
+};
 $("reveal").onclick = () => attempt(() => call("reveal"));
 $("type-skipped").onclick = typeSkipped;
 $("settings-open").onclick = () => { scopeBefore = settings.scope; $("settings").showModal(); };

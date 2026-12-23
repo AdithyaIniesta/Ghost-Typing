@@ -123,6 +123,12 @@ void Notebook::set_typed_source(std::size_t index, const std::string& code) {
   cell["execution_count"] = nullptr;
 }
 
+void Notebook::keep_only(const std::set<std::size_t>& cells) {
+  Json kept = Json::array();
+  for (std::size_t index : cells) kept.push_back(document_["cells"].at(index));
+  document_["cells"] = std::move(kept);
+}
+
 std::string Notebook::to_text() const {
   // Same layout Jupyter writes: one-space indent, UTF-8 text, final newline.
   return document_.dump(1) + "\n";

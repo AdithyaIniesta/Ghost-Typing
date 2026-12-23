@@ -43,12 +43,7 @@ Totals totals_from(const json& body) {
 class App {
  public:
   App(Store& store, std::unique_ptr<Session> session) : store_(store), session_(std::move(session)) {
-    // A session given on the command line starts at once unless there is
-    // earlier work the person should decide about.
-    if (session_) {
-      store_.add_recent(session_->input());
-      waiting_for_choice_ = session_->output_exists();
-    }
+    if (session_) store_.add_recent(session_->input());
   }
 
   int run(const ServerOptions& options) {
@@ -94,7 +89,7 @@ class App {
   }
 
   void require_session() const {
-    if (!session_ || waiting_for_choice_) throw std::runtime_error("No notebook is open");
+    if (!session_ || !session_->ready()) throw std::runtime_error("No notebook is open");
   }
 
   json state() const {
@@ -102,15 +97,20 @@ class App {
     const fs::path sample = platform::program_folder() / "sample.ipynb";
     std::error_code error;
     if (fs::exists(sample, error)) result["sample"] = sample.u8string();
-    if (session_ && waiting_for_choice_) {
+    if (session_ && !session_->ready() && session_->can_resume() && !wants_new_file_) {
+      const fs::path& output = session_->resumable_output();
       result["screen"] = "choice";
-      result["choice"] = {{"input", session_->input().u8string()},
-                          {"output", session_->output().u8string()},
-                          {"name", session_->input().filename().u8string()},
-                          {"outputName", session_->output().filename().u8string()},
-                          {"resumable", session_->can_resume()},
+      result["choice"] = {{"name", session_->input().filename().u8string()},
+                          {"outputName", output.filename().u8string()},
+                          {"outputFolder", output.parent_path().u8string()},
                           {"done", session_->resumable_done()},
                           {"total", session_->cells_in_scope()}};
+    } else if (session_ && !session_->ready()) {
+      const fs::path suggested = session_->suggested_output();
+      result["screen"] = "create";
+      result["create"] = {{"name", session_->input().filename().u8string()},
+                          {"outputName", suggested.filename().u8string()},
+                          {"outputFolder", suggested.parent_path().u8string()}};
     } else if (session_) {
       result["screen"] = "typing";
       result["session"] = session_->describe();
@@ -190,19 +190,40 @@ class App {
       // "Copy as path" in File Explorer adds quotes.
       if (text.size() > 1 && text.front() == '"' && text.back() == '"') text = text.substr(1, text.size() - 2);
       if (text.empty()) throw std::runtime_error("Enter the location of a notebook");
-      const fs::path input = fs::u8path(text);
-      auto opened = std::make_unique<Session>(input, Session::default_output(input), store_);
+      auto opened = std::make_unique<Session>(fs::u8path(text), store_);
       store_.add_recent(opened->input());
       session_ = std::move(opened);
-      waiting_for_choice_ = session_->output_exists();
+      wants_new_file_ = false;
       return state();
     });
 
     on_post("/api/choose", [this](const json& body) {
       if (!session_) throw std::runtime_error("No notebook is open");
       if (body.at("resume").get<bool>()) session_->resume();
-      else session_->start_over();
-      waiting_for_choice_ = false;
+      else wants_new_file_ = true;
+      return state();
+    });
+
+    on_post("/api/choose-file", [](const json& body) {
+      const fs::path suggested = fs::u8path(body.value("folder", "")) / fs::u8path(body.value("name", ""));
+      return json{{"path", platform::choose_new_file(suggested.u8string())}};
+    }, false);
+
+    // Creates the file the typing is saved in. "path" comes from the Windows
+    // dialog, which has already asked about replacing an existing file.
+    on_post("/api/create", [this](const json& body) {
+      if (!session_ || session_->ready()) throw std::runtime_error("No notebook is waiting for a file");
+      if (body.contains("path")) {
+        session_->create_output(fs::u8path(body["path"].get<std::string>()), true);
+        return state();
+      }
+      const std::string name = body.at("name").get<std::string>();
+      const std::string folder = body.at("folder").get<std::string>();
+      if (name.empty()) throw std::runtime_error("Enter a file name");
+      if (folder.empty()) throw std::runtime_error("Enter a folder");
+      if (name.find_first_of("<>:\"/\\|?*") != std::string::npos)
+        throw std::runtime_error("A file name can't contain any of these: < > : \" / \\ | ? *");
+      session_->create_output(fs::u8path(folder) / fs::u8path(name), false);
       return state();
     });
 
@@ -220,7 +241,7 @@ class App {
 
     // Saves what has been typed so far; "quit" also ends the program.
     on_post("/api/save", [this](const json& body) {
-      if (session_ && !waiting_for_choice_) save_progress(body);
+      if (session_ && session_->ready()) save_progress(body);
       if (body.value("quit", false)) {
         std::thread([this] {
           std::this_thread::sleep_for(std::chrono::milliseconds(600));
@@ -237,7 +258,7 @@ class App {
 
     on_post("/api/home", [this](const json&) {
       session_.reset();
-      waiting_for_choice_ = false;
+      wants_new_file_ = false;
       return state();
     });
 
@@ -256,14 +277,14 @@ class App {
     on_post("/api/bye", [this](const json& body) {
       closing_ = true;
       last_contact_ = Clock::now().time_since_epoch().count();
-      if (session_ && !waiting_for_choice_ && body.contains("positions")) save_progress(body);
+      if (session_ && session_->ready() && body.contains("positions")) save_progress(body);
       return json::object();
     });
   }
 
   Store& store_;
   std::unique_ptr<Session> session_;
-  bool waiting_for_choice_ = false;
+  bool wants_new_file_ = false;  // chose a new file over continuing
   std::mutex mutex_;
   httplib::Server server_;
   std::string host_;

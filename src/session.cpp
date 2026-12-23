@@ -1,6 +1,8 @@
 #include "session.hpp"
 
 #include <algorithm>
+#include <ctime>
+#include <set>
 #include <stdexcept>
 #include <system_error>
 
@@ -84,8 +86,10 @@ void Store::add_recent(const fs::path& input) {
   write("recent.json", json{{"notebooks", paths}});
 }
 
+json Store::sessions() const { return read("sessions.json"); }
+
 json Store::session(const fs::path& output) const {
-  const json all = read("sessions.json");
+  const json all = sessions();
   const std::string key = output.u8string();
   return all.contains(key) && all[key].is_object() ? all[key] : json::object();
 }
@@ -96,26 +100,11 @@ void Store::save_session(const fs::path& output, const json& record) {
   write("sessions.json", all);
 }
 
-fs::path Session::default_output(const fs::path& input) {
-  fs::path name = input.stem();
-  name += "_typed.ipynb";
-  return input.parent_path() / name;
-}
-
-Session::Session(fs::path input, fs::path output, Store& store)
+Session::Session(fs::path input, Store& store)
     : input_(fs::absolute(input).lexically_normal()),
-      output_(fs::absolute(output).lexically_normal()),
       store_(store),
       original_(Notebook::load(input_)),
       working_(original_) {
-  std::error_code error;
-  if (input_ == output_ || fs::equivalent(input_, output_, error))
-    throw std::runtime_error("The output must be a different file from the notebook you're typing");
-  if (fs::is_directory(output_, error))
-    throw std::runtime_error(output_.u8string() + " is a folder. Give a file name ending in .ipynb");
-  if (!fs::is_directory(output_.parent_path(), error))
-    throw std::runtime_error("There is no folder at " + output_.parent_path().u8string());
-
   input_hash_ = fingerprint(read_file(input_));
   for (std::size_t i = 0; i < original_.cell_count(); ++i) {
     const std::string type = original_.cell_type(i);
@@ -125,13 +114,90 @@ Session::Session(fs::path input, fs::path output, Store& store)
 
   read_scope();
 
-  const json record = store_.session(output_);
-  if (output_exists() && record.value("input_hash", "") == input_hash_ && record.contains("cells")) {
-    for (const auto& entry : status_)
-      if (in_scope(entry.first) && record["cells"].value(std::to_string(entry.first), "") == "typed") ++resumable_done_;
-    const bool has_position = record.contains("positions") && !record["positions"].empty();
-    resumable_ = resumable_done_ < cells_in_scope() && (!record["cells"].empty() || has_position);
+  // Offer the most recently saved unfinished file.
+  std::int64_t newest = -1;
+  const json records = store_.sessions();
+  for (const auto& item : records.items()) {
+    const fs::path output = fs::u8path(item.key());
+    const int done = unfinished_work(output, item.value());
+    if (done < 0) continue;
+    const std::int64_t saved_at = item.value().value("saved_at", std::int64_t{0});
+    if (saved_at <= newest) continue;
+    newest = saved_at;
+    resumable_output_ = output;
+    resumable_done_ = static_cast<std::size_t>(done);
   }
+}
+
+int Session::unfinished_work(const fs::path& output, const json& record) const {
+  std::error_code error;
+  if (!record.is_object() || !fs::exists(output, error)) return -1;
+  if (record.value("input_hash", "") != input_hash_) return -1;
+  // Records from version 1.1 don't name their input; those files sat beside it.
+  const std::string from = record.value("input", "");
+  if (from.empty() ? output.parent_path() != input_.parent_path() : from != input_.u8string()) return -1;
+  if (!record.contains("cells") || !record["cells"].is_object()) return -1;
+  int done = 0;
+  for (const auto& entry : status_)
+    if (in_scope(entry.first) && record["cells"].value(std::to_string(entry.first), "") == "typed") ++done;
+  return static_cast<std::size_t>(done) < cells_in_scope() ? done : -1;
+}
+
+fs::path Session::checked_output(const fs::path& output) const {
+  fs::path checked = fs::absolute(output).lexically_normal();
+  if (checked.extension() != ".ipynb") checked += ".ipynb";
+  std::error_code error;
+  if (checked == input_ || fs::equivalent(checked, input_, error))
+    throw std::runtime_error("That is the notebook you're typing from. Choose a different file name");
+  if (fs::is_directory(checked, error))
+    throw std::runtime_error(checked.u8string() + " is a folder. Choose a different file name");
+  if (!fs::is_directory(checked.parent_path(), error))
+    throw std::runtime_error("There is no folder at " + checked.parent_path().u8string());
+  return checked;
+}
+
+fs::path Session::suggested_output() const {
+  const fs::path wanted = wanted_output_.empty() ? input_.parent_path() / (input_.stem() += "_typed.ipynb") : wanted_output_;
+  fs::path candidate = wanted;
+  std::error_code error;
+  for (int number = 2; fs::exists(candidate, error); ++number) {
+    fs::path name = wanted.stem();
+    name += "_" + std::to_string(number) + ".ipynb";
+    candidate = wanted.parent_path() / name;
+  }
+  return candidate;
+}
+
+void Session::create_output(const fs::path& output, bool replace) {
+  const fs::path checked = checked_output(output);
+  std::error_code error;
+  if (!replace && fs::exists(checked, error))
+    throw std::runtime_error(checked.filename().u8string() + " already exists in that folder. Choose a different file name");
+  const fs::path previous = output_;
+  clear_progress();
+  output_ = checked;
+  try {
+    save();
+  } catch (...) {
+    output_ = previous;
+    throw;
+  }
+}
+
+void Session::request_output(const fs::path& output) {
+  const fs::path checked = checked_output(output);
+  resumable_output_.clear();
+  std::error_code error;
+  if (!fs::exists(checked, error)) {
+    create_output(checked, false);
+    return;
+  }
+  const int done = unfinished_work(checked, store_.session(checked));
+  if (done >= 0) {
+    resumable_output_ = checked;
+    resumable_done_ = static_cast<std::size_t>(done);
+  }
+  wanted_output_ = checked;
 }
 
 void Session::read_scope() {
@@ -153,12 +219,7 @@ std::size_t Session::cells_in_scope() const {
   return count;
 }
 
-bool Session::output_exists() const {
-  std::error_code error;
-  return fs::exists(output_, error);
-}
-
-void Session::start_over() {
+void Session::clear_progress() {
   working_ = original_;
   for (auto& entry : status_) entry.second = Status::pending;
   positions_.clear();
@@ -166,7 +227,9 @@ void Session::start_over() {
 }
 
 void Session::resume() {
-  start_over();
+  if (!can_resume()) throw std::runtime_error("There is no earlier file to continue");
+  clear_progress();
+  output_ = resumable_output_;
   const json record = store_.session(output_);
   if (record.contains("cells") && record["cells"].is_object()) {
     for (const auto& item : record["cells"].items()) {
@@ -204,12 +267,23 @@ void Session::add(const Totals& added) {
   totals_.milliseconds += std::max<std::int64_t>(0, added.milliseconds);
 }
 
-// The file holds finished cells, the typed part of unfinished ones, and the
-// original text of everything not started.
-void Session::write_output(const Notebook& finished, const std::map<std::size_t, std::int64_t>& positions) const {
+// The file holds finished cells and the typed part of unfinished ones. Skipped
+// cells and cells not started are left out.
+void Session::write_output(const Notebook& finished, const std::map<std::size_t, std::int64_t>& positions,
+                           std::size_t just_finished) const {
   Notebook result = finished;
-  for (const auto& entry : positions)
-    result.set_typed_source(entry.first, beginning(original_.source(entry.first), entry.second));
+  std::set<std::size_t> cells;
+  for (const auto& entry : status_)
+    if (entry.second == Status::typed || entry.first == just_finished) cells.insert(entry.first);
+  for (const auto& entry : positions) {
+    std::string part = beginning(original_.source(entry.first), entry.second);
+    // Line breaks and indentation filled in ahead of the typing aren't typed yet.
+    part.erase(part.find_last_not_of(" \t\n") + 1);
+    if (part.empty()) continue;
+    result.set_typed_source(entry.first, part);
+    cells.insert(entry.first);
+  }
+  result.keep_only(cells);
   result.save(output_);
 }
 
@@ -222,7 +296,7 @@ void Session::complete(std::size_t cell, const std::string& typed, const Totals&
   next.set_typed_source(cell, typed);
   std::map<std::size_t, std::int64_t> positions = positions_;
   positions.erase(cell);
-  write_output(next, positions);
+  write_output(next, positions, cell);
   working_ = std::move(next);
   positions_ = std::move(positions);
   status_[cell] = Status::typed;
@@ -262,7 +336,9 @@ void Session::save_progress() {
     if (entry.second != Status::pending) cells[std::to_string(entry.first)] = name_of(entry.second);
   json positions = json::object();
   for (const auto& entry : positions_) positions[std::to_string(entry.first)] = entry.second;
-  store_.save_session(output_, json{{"input_hash", input_hash_},
+  store_.save_session(output_, json{{"input", input_.u8string()},
+                                    {"input_hash", input_hash_},
+                                    {"saved_at", static_cast<std::int64_t>(std::time(nullptr))},
                                     {"cells", cells},
                                     {"positions", positions},
                                     {"totals",

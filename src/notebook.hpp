@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,9 @@ class Notebook {
   // Stores typed text as an array of newline-terminated strings. Code cells
   // also get their outputs cleared and their execution count reset.
   void set_typed_source(std::size_t index, const std::string& code);
+
+  // Removes every cell that isn't listed. The order stays the same.
+  void keep_only(const std::set<std::size_t>& cells);
 
   std::string to_text() const;
 

@@ -106,6 +106,9 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
 #path-form label { display: block; margin-bottom: 6px; }
 .path-row { display: flex; gap: 10px; }
 .path-row input { flex: 1; min-width: 0; }
+#create-form label { display: block; margin-bottom: 6px; }
+#create-form > input { display: block; width: 100%; margin-bottom: 22px; }
+#create-form .buttons { margin-top: 34px; }
 #recent { margin-top: 38px; }
 #recent-list { list-style: none; padding: 0; border-top: 1.5px solid var(--rule); }
 #recent-list button {

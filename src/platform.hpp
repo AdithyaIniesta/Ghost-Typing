@@ -13,7 +13,9 @@ void release_own_console();  // closes the console opened by a double-click
 void show_error(const std::string& message);
 std::filesystem::path data_folder();
 std::filesystem::path program_folder();
-std::string choose_notebook();  // empty when cancelled
+// Windows file dialogs. Both return an empty text when cancelled.
+std::string choose_notebook();
+std::string choose_new_file(const std::string& suggested);  // asks before replacing a file
 void open_window(const std::string& url);
 void show_in_folder(const std::filesystem::path& file);
 std::string random_token();

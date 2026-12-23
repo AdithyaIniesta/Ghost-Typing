@@ -85,7 +85,9 @@ fs::path program_folder() {
   return fs::path(buffer).parent_path();
 }
 
-std::string choose_notebook() {
+namespace {
+
+std::string file_dialog(bool saving, const std::wstring& suggested) {
   const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   // An invisible always-on-top owner keeps the dialog in front of the browser window.
   HWND owner = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"Ghost Type", WS_POPUP,
@@ -93,21 +95,30 @@ std::string choose_notebook() {
                                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
   ShowWindow(owner, SW_SHOW);
   SetForegroundWindow(owner);
-  std::wstring file(32768, L'\0');
+  std::wstring file = suggested;
+  file.resize(32768, L'\0');
   OPENFILENAMEW dialog{};
   dialog.lStructSize = sizeof(dialog);
   dialog.hwndOwner = owner;
-  dialog.lpstrFilter = L"Jupyter notebooks (*.ipynb)\0*.ipynb\0All files\0*.*\0";
+  dialog.lpstrFilter = saving ? L"Jupyter notebooks (*.ipynb)\0*.ipynb\0"
+                              : L"Jupyter notebooks (*.ipynb)\0*.ipynb\0All files\0*.*\0";
   dialog.lpstrFile = &file[0];
   dialog.nMaxFile = static_cast<DWORD>(file.size());
-  dialog.lpstrTitle = L"Choose a notebook to type";
-  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_EXPLORER;
-  std::string chosen;
-  if (GetOpenFileNameW(&dialog)) chosen = narrow(std::wstring(file.c_str()));
+  dialog.lpstrDefExt = L"ipynb";
+  dialog.lpstrTitle = saving ? L"Create a file for your typing" : L"Choose a notebook to type";
+  dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_EXPLORER |
+                 (saving ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+  const BOOL accepted = saving ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog);
+  const std::string chosen = accepted ? narrow(std::wstring(file.c_str())) : "";
   DestroyWindow(owner);
   if (SUCCEEDED(com)) CoUninitialize();
   return chosen;
 }
+
+}  // namespace
+
+std::string choose_notebook() { return file_dialog(false, L""); }
+std::string choose_new_file(const std::string& suggested) { return file_dialog(true, widen(suggested)); }
 
 void open_window(const std::string& url) {
   const std::wstring address = widen(url);
@@ -151,6 +162,7 @@ fs::path program_folder() {
   return error ? fs::current_path() : self.parent_path();
 }
 std::string choose_notebook() { return ""; }
+std::string choose_new_file(const std::string&) { return ""; }
 void open_window(const std::string& url) { std::cout << "Open " << url << std::endl; }
 void show_in_folder(const fs::path& file) { std::cout << file.u8string() << std::endl; }
 
