@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("t") || "";
-const screens = ["home", "choice", "create", "typing", "finished", "ended"]; // programs may add their own
+const screens = ["home", "choice", "locate", "create", "typing", "finished", "ended"]; // programs may add their own
 const PAUSE_LIMIT = 5000; // longer gaps between keys count as reading, not typing
 
 /**
@@ -24,6 +24,8 @@ const app = {
   accepts: (letter, wanted) => letter === wanted,   // may a key stand for this character?
   isFilledIn: (letter) => letter < " " || letter > "~", // characters no keyboard has
   filterCells: (cells) => cells,
+  copied: () => [],                                 // [start, end] of text that is filled in, not typed
+  started: () => {},                                // a notebook, file or chapter was opened
   opened: () => {},                                 // a cell was opened
   moved: () => {},                                  // the cursor moved
   relayout: [],                                     // settings that change what is typed
@@ -93,6 +95,7 @@ function apply(state) {
   if (state.screen === "typing") startTyping(state.session);
   else if (state.screen === "choice") showChoice(state.choice);
   else if (state.screen === "create") showCreate(state.create);
+  else if (state.screen === "locate") showLocate(state.locate);
   else if (app.screens[state.screen]) app.screens[state.screen](state[state.screen]);
   else showHome(state);
 }
@@ -147,6 +150,27 @@ function showChoice(choice) {
   $("choice-resume").focus();
 }
 
+/** Earlier work can be anywhere: the person points at it, and the program finds the rest. */
+async function continueWork(button) {
+  button.disabled = true;
+  await attempt(async () => {
+    const { path } = await call("browse-typed");
+    if (path) apply(await call("continue", { output: path, here: button.classList.contains("here") }));
+  });
+  button.disabled = false;
+}
+
+let located = "";
+function showLocate(file) {
+  const slash = file.outputFolder.includes("\\") ? "\\" : "/";
+  located = file.outputFolder + slash + file.outputName;
+  drawLocation($("locate-location"), file);
+  $("locate-path").value = "";
+  show("locate");
+  $("locate-browse").focus();
+}
+const continueWith = (input) => attempt(async () => apply(await call("continue", { output: located, input })));
+
 function showCreate(file) {
   $("create-text").textContent = app.createText(file);
   $("create-name").value = file.outputName;
@@ -198,6 +222,7 @@ function startTyping(opened) {
   typingCells.forEach(drawMapCell);
   drawGroups();
   show("typing");
+  app.started();
   if (opened.notice) toast(opened.notice);
   const next = typingCells.find((cell) => cell.status === "pending");
   if (next) openCell(next);
@@ -236,6 +261,13 @@ function givenLetters(cell) {
   return marks;
 }
 
+/** What the person chose not to type, such as equations. */
+function copiedLetters(cell) {
+  const marks = new Uint8Array(cell.source.length);
+  for (const [start, end] of app.copied(cell)) marks.fill(1, start, end);
+  return marks;
+}
+
 function openCell(cell) {
   const leaving = current;
   if (leaving) {
@@ -252,6 +284,7 @@ function openCell(cell) {
     filled: new Uint8Array(cell.source.length), // 1 = indentation etc. filled in for you
     pictures: pictureData(cell.source),
     given: givenLetters(cell),
+    copied: copiedLetters(cell),
     characters: 0,
     keys: 0,
     errors: 0,
@@ -309,6 +342,7 @@ function drawCode() {
     // Keep the two halves of an emoji in one span.
     if (/[\uD800-\uDBFF]/.test(text[i]) && i + 1 < text.length) span.textContent = text[i] + text[i + 1];
     if (/[\uDC00-\uDFFF]/.test(text[i]) && i > 0) span.textContent = "";
+    if (current.copied[i]) span.classList.add("copied");
     if (current.pictures[i]) span.textContent = current.pictures[i] === 2 ? "[picture data]" : "";
     current.spans.push(span);
     current.lineOf[i] = lines.length - 1;
@@ -337,7 +371,14 @@ function lineEnd(from) {
 
 /** Fills what nobody should have to type: line ends, indentation and letters no keyboard has. */
 function fillForward() {
-  const { text, filled } = current;
+  const { text, filled, copied } = current;
+  // "where $x$ is": one space is typed, the equation and the space after it come along.
+  const spaceAfterCopy = (i) => {
+    if (!isBlank(text[i]) || !copied[i - 1]) return false;
+    let start = i - 1;
+    while (start > 0 && copied[start - 1]) start -= 1;
+    return start === 0 || /\s/.test(text[start - 1]);
+  };
   for (;;) {
     const i = current.at;
     if (i >= text.length) return;
@@ -349,7 +390,9 @@ function fillForward() {
     }
     const lineStart = i === 0 || text[i - 1] === "\n" || (filled[i - 1] && isBlank(text[i - 1]));
     const indentation = isBlank(text[i]) && lineStart;
-    if (!indentation && !isUntypable(text[i]) && !current.given[i] && !current.pictures[i]) return;
+    if (!indentation && !isUntypable(text[i]) && !current.given[i] && !current.pictures[i] && !copied[i] && !spaceAfterCopy(i)) return;
+    // The space people type after a word is there already when an equation follows.
+    if (copied[i]) current.jumped = true;
     filled[i] = 1;
     settle(i);
     current.at += 1;
@@ -881,6 +924,17 @@ $("browse").onclick = async () => {
   $("browse").disabled = false;
 };
 $("path-form").onsubmit = (event) => { event.preventDefault(); openNotebook($("path").value.trim()); };
+for (const button of document.querySelectorAll(".continue")) button.onclick = () => continueWork(button);
+$("locate-browse").onclick = async () => {
+  $("locate-browse").disabled = true;
+  await attempt(async () => {
+    const { path } = await call("browse");
+    if (path) await continueWith(path);
+  });
+  $("locate-browse").disabled = false;
+};
+$("locate-form").onsubmit = (event) => { event.preventDefault(); continueWith($("locate-path").value.trim()); };
+$("locate-back").onclick = goHome;
 $("choice-resume").onclick = () => choose(true);
 $("choice-fresh").onclick = () => choose(false);
 $("choice-back").onclick = goHome;
@@ -928,6 +982,7 @@ function start() {
     element.textContent = app.words[element.dataset.word] || "";
     if (!element.textContent && element.classList.contains("tip")) element.remove();
   }
+  for (const button of document.querySelectorAll(".continue")) button.hidden = !app.words.locateTitle;
   for (const { key, label, options } of app.settings) {
     const row = document.createElement("label");
     const select = document.createElement("select");

@@ -19,6 +19,8 @@ int main(int argc, char** argv) {
   program.choose_output = [notebooks](const std::string& suggested) {
     return platform::choose_new_file("Create a file for your typing", notebooks, suggested);
   };
+  program.choose_typed = [notebooks] { return platform::choose_file("Choose the notebook you typed", notebooks); };
+  program.original_of = Session::original_of;
   const auto session = [](Project& project) -> Session& { return static_cast<Session&>(project); };
   program.actions = {
       {"check-changes", [session](Project& project, const nlohmann::json&) { session(project).check_for_changes(); }},

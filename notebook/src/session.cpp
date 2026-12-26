@@ -13,6 +13,10 @@ using nlohmann::json;
 namespace {
 
 const char* const kPlaceholder = "ghost_type_placeholder";
+// Progress travels inside the typed notebook, so the file alone is enough to
+// continue, on any PC and in any folder.
+const char* const kProgress = "ghost_type_progress";
+constexpr std::uintmax_t kLargestNotebook = 64 * 1024 * 1024;
 
 std::string first_line(const std::string& text) {
   for (const std::string& line : split_lines(text))
@@ -65,6 +69,92 @@ Session::Session(fs::path input, Store& store)
     newest = saved_at;
     resumable_output_ = output;
   }
+  if (!can_resume()) look_around();
+}
+
+// The files may have been moved since: the original, the typed file or both.
+void Session::look_around() {
+  std::error_code error;
+  std::int64_t newest = -1;
+  const auto consider = [&](const fs::path& output, const json& record) {
+    if (!record.contains("cells") || !same_original(record) || !worth_resuming(record)) return;
+    const std::int64_t saved_at = record.value("saved_at", std::int64_t{0});
+    if (saved_at <= newest) return;
+    newest = saved_at;
+    resumable_output_ = output;
+  };
+  const json records = store_.sessions();
+  for (const auto& item : records.items()) {
+    const fs::path output = fs::u8path(item.key());
+    const std::string from = item.value().is_object() ? item.value().value("input", "") : "";
+    if (from.empty() || !fs::exists(output, error) || fs::exists(fs::u8path(from), error)) continue;
+    consider(output, item.value());
+  }
+  const std::string typed_name = input_.stem().u8string() + "_typed";
+  fs::path by_name;
+  for (fs::directory_iterator it(input_.parent_path(), fs::directory_options::skip_permission_denied, error), end;
+       !error && it != end; it.increment(error)) {
+    std::error_code ignored;
+    const fs::path file = it->path();
+    if (file == input_ || file.extension() != ".ipynb" || !it->is_regular_file(ignored) || it->file_size(ignored) > kLargestNotebook) continue;
+    try {
+      const std::string content = read_file(file);
+      if (content.find(kProgress) != std::string::npos) consider(file, Notebook::parse(content).note(kProgress));
+      else if (by_name.empty() && file.stem().u8string().rfind(typed_name, 0) == 0 && typed_from_here(Notebook::parse(content))) by_name = file;
+    } catch (const std::exception&) {
+      // Not a notebook, or not one that can be read: nothing to continue.
+    }
+  }
+  if (!can_resume()) resumable_output_ = by_name;
+}
+
+bool Session::same_original(const json& record) const {
+  return record.value("input_hash", "") == input_hash_ ||
+         fs::u8path(record.value("input", "")).filename() == input_.filename();
+}
+
+json Session::record_of(const fs::path& output, const Store& store) {
+  try {
+    const json inside = Notebook::load(output).note(kProgress);
+    if (inside.is_object() && inside.contains("cells") && inside["cells"].is_object()) return inside;
+  } catch (const std::exception&) {
+    // Unreadable: the copy in the store may still help.
+  }
+  return store.session(output);
+}
+
+fs::path Session::original_of(const fs::path& typed, Store& store) {
+  const Notebook notebook = Notebook::load(typed);
+  const std::string from = record_of(typed, store).value("input", "");
+  std::vector<fs::path> places;
+  fs::path name;
+  if (!from.empty()) {
+    places.push_back(fs::u8path(from));
+    name = places[0].filename();
+  } else {
+    const std::string stem = typed.stem().u8string();
+    const std::size_t ending = stem.rfind("_typed");
+    if (ending != std::string::npos && ending > 0) name = fs::u8path(stem.substr(0, ending) + ".ipynb");
+  }
+  if (!name.empty()) {
+    places.push_back(typed.parent_path() / name);
+    places.push_back(typed.parent_path().parent_path() / name);
+  }
+  std::error_code error;
+  for (const fs::path& place : places)
+    if (fs::is_regular_file(place, error) && !fs::equivalent(place, typed, error)) return place;
+  return {};
+}
+
+void Session::continue_from(const fs::path& output) {
+  const fs::path checked = checked_output(output);
+  const Notebook typed = Notebook::load(checked);
+  // Continuing rewrites the file, so never do that with an unrelated notebook.
+  if (record_of(checked, store_).value("input_hash", "") != input_hash_ && !typed_from_here(typed))
+    throw std::runtime_error(checked.filename().u8string() + " wasn't typed from " + input_.filename().u8string() +
+                             ". Choose the original it belongs to");
+  resumable_output_ = checked;
+  resume();
 }
 
 void Session::read_settings() {
@@ -113,7 +203,11 @@ bool Session::worth_resuming(const json& record) const {
 }
 
 json Session::resume_offer() const {
-  const json record = store_.session(resumable_output_);
+  const json record = record_of(resumable_output_, store_);
+  if (!record.contains("cells"))
+    return json{{"text", "This looks like what you typed from this notebook. Continue in the same file, or create a new one."},
+                {"outputName", resumable_output_.filename().u8string()},
+                {"outputFolder", resumable_output_.parent_path().u8string()}};
   std::size_t typed = 0;
   for (const auto& item : record["cells"].items())
     if (item.value() == "typed") ++typed;
@@ -188,9 +282,64 @@ std::vector<CellState> Session::cells_from_record(const fs::path& output, const 
   return cells;
 }
 
+// Two notebooks of one course share a cell or two, so half of what was typed
+// has to be found here.
+bool Session::typed_from_here(const Notebook& typed) const {
+  std::vector<CellState> written, wanted;
+  for (const auto& entry : cells_of(original_)) wanted.push_back(entry.second);
+  for (const auto& entry : cells_of(typed)) written.push_back(entry.second);
+  const Changes changes = find_changes(written, wanted);
+  return (changes.same.size() + changes.edited.size()) * 2 >= written.size();
+}
+
+// Works out progress from the typed text alone, for files that carry no record.
+// Cells with the full text are finished, a cell with its beginning is half
+// typed, and cells of the person's own are kept.
+std::vector<CellState> Session::cells_from_text(const Notebook& typed) {
+  std::vector<CellState> written, wanted, before;
+  for (const auto& entry : cells_of(original_)) wanted.push_back(entry.second);
+  for (const auto& entry : cells_of(typed)) {
+    const Notebook::Json& cell = typed.cell(entry.first);
+    if (!cell.contains("metadata") || !cell["metadata"].contains(kPlaceholder)) written.push_back(entry.second);
+  }
+  const Changes changes = find_changes(written, wanted);
+  if (changes.same.empty() && changes.edited.empty()) return {};
+
+  std::map<std::size_t, long> original_place;  // place in the typed file -> original cell
+  for (const auto& pair : changes.same) {
+    before.push_back(wanted[pair.second]);
+    before.back().status = Status::typed;
+    original_place[written[pair.first].index] = static_cast<long>(wanted[pair.second].index);
+  }
+  for (const auto& pair : changes.edited) {
+    const CellState& had = written[pair.first];
+    CellState state = wanted[pair.second];
+    original_place[had.index] = static_cast<long>(state.index);
+    const std::string text = without_trailing_space(had.text);
+    if (state.text.rfind(text, 0) == 0) {
+      state.position = utf16_length(text);
+    } else {
+      state.text = had.text;
+      state.status = Status::typed;
+    }
+    before.push_back(state);
+  }
+  for (std::size_t a : changes.added) before.push_back(wanted[a]);
+  std::sort(before.begin(), before.end(), [](const CellState& x, const CellState& y) { return x.index < y.index; });
+
+  kept_.clear();
+  for (std::size_t b : changes.deleted) {
+    long after = -1;
+    for (const auto& place : original_place)
+      if (place.first < written[b].index) after = place.second;
+    kept_.push_back({after, typed.cell(written[b].index)});
+  }
+  return before;
+}
+
 void Session::resume() {
   if (!can_resume()) throw std::runtime_error("There is no earlier file to continue");
-  const json record = store_.session(resumable_output_);
+  const json record = record_of(resumable_output_, store_);
   Cells fresh = cells_of(original_);
   totals_ = Totals::from_json(record.value("totals", json::object()));
   kept_.clear();
@@ -198,14 +347,33 @@ void Session::resume() {
     for (const json& kept : record["kept"])
       kept_.push_back({kept.at("after").get<long>(), Notebook::Json::parse(kept.at("cell").get<std::string>())});
 
-  if (record.value("input_hash", "") == input_hash_) {
+  if (record.contains("cells") && record.value("input_hash", "") == input_hash_) {
     cells_ = std::move(fresh);
     load_record(record);
     output_ = resumable_output_;
+    // Files from before version 2.1 get their progress note now. Nothing else in them changes.
+    Notebook file = Notebook::load(output_);
+    if (file.note(kProgress).is_null()) {
+      file.set_note(kProgress, this->record(cells_, totals_));
+      file.save(output_);
+    }
+    save_progress();
     save_snapshot();
     return;
   }
-  plan(original_, input_hash_, cells_from_record(resumable_output_, record), false);
+  // The copy of the original as it was typed, or an early version's record.
+  const json snapshot = store_.read(snapshot_name(resumable_output_));
+  const bool known = record.contains("cells") &&
+                     (!record.contains("saved_at") ||
+                      (snapshot.contains("cells") && snapshot.value("input_hash", "") == record.value("input_hash", "")));
+  std::vector<CellState> before = known ? cells_from_record(resumable_output_, record) : cells_from_text(Notebook::load(resumable_output_));
+  if (before.empty() && !known) {
+    if (!cells_of(Notebook::load(resumable_output_)).empty())
+      throw std::runtime_error("Nothing in " + resumable_output_.filename().u8string() + " was typed from " + input_.filename().u8string() +
+                               ". Choose the original it belongs to");
+    for (const auto& entry : fresh) before.push_back(entry.second);  // started, but nothing typed yet
+  }
+  plan(original_, input_hash_, std::move(before), false);
 }
 
 // ---------------------------------------------------------------------------
@@ -395,15 +563,16 @@ void Session::request_output(const fs::path& output) {
     create_output(checked, false);
     return;
   }
-  const json record = store_.session(checked);
-  if (belongs_here(checked, record) && worth_resuming(record)) resumable_output_ = checked;
+  const json record = record_of(checked, store_);
+  if ((belongs_here(checked, record) || (record.contains("cells") && same_original(record))) && worth_resuming(record))
+    resumable_output_ = checked;
   wanted_output_ = checked;
 }
 
 // Finished cells and the typed part of unfinished ones, in the order of the
 // original. Skipped cells and cells not started are left out or, if the person
 // wants that, shown as a short note.
-void Session::write_output(const Cells& cells) const {
+void Session::write_output(const Cells& cells, const Totals& totals) const {
   std::vector<Notebook::Json> result;
   const auto add_kept = [&](long after) {
     for (const KeptCell& kept : kept_)
@@ -427,7 +596,9 @@ void Session::write_output(const Cells& cells) const {
     }
     add_kept(static_cast<long>(i));
   }
-  original_.with_cells(std::move(result)).save(output_);
+  Notebook file = original_.with_cells(std::move(result));
+  file.set_note(kProgress, record(cells, totals));
+  file.save(output_);
 }
 
 void Session::complete(std::size_t index, const std::string& typed, const Totals& added) {
@@ -437,9 +608,11 @@ void Session::complete(std::size_t index, const std::string& typed, const Totals
   next[index].status = Status::typed;
   next[index].position = 0;
   next[index].given.clear();
-  write_output(next);
+  Totals totals = totals_;
+  totals.add(added);
+  write_output(next, totals);
   cells_ = std::move(next);
-  totals_.add(added);
+  totals_ = totals;
   save_progress();
 }
 
@@ -448,7 +621,7 @@ void Session::skip(std::size_t index) {
   Cells next = cells_;
   next[index].status = Status::skipped;
   next[index].position = 0;
-  write_output(next);
+  write_output(next, totals_);
   cells_ = std::move(next);
   save_progress();
 }
@@ -461,27 +634,29 @@ void Session::set_position(std::size_t index, std::int64_t position) {
 }
 
 void Session::save() {
-  write_output(cells_);
+  write_output(cells_, totals_);
   save_progress();
 }
 
-void Session::save_progress() const {
+void Session::save_progress() const { store_.save_session(output_, record(cells_, totals_)); }
+
+json Session::record(const Cells& typed, const Totals& totals) const {
   json cells = json::object(), positions = json::object(), given = json::object(), kept = json::array();
-  for (const auto& entry : cells_) {
+  for (const auto& entry : typed) {
     const std::string key = std::to_string(entry.first);
     if (entry.second.status != Status::pending) cells[key] = name_of(entry.second.status);
     if (entry.second.position > 0) positions[key] = entry.second.position;
     if (!entry.second.given.empty()) given[key] = entry.second.given;
   }
   for (const KeptCell& entry : kept_) kept.push_back({{"after", entry.after}, {"cell", entry.cell.dump()}});
-  store_.save_session(output_, json{{"input", input_.u8string()},
-                                    {"input_hash", input_hash_},
-                                    {"saved_at", static_cast<std::int64_t>(std::time(nullptr))},
-                                    {"cells", cells},
-                                    {"positions", positions},
-                                    {"given", given},
-                                    {"kept", kept},
-                                    {"totals", totals_.to_json()}});
+  return json{{"input", input_.u8string()},
+              {"input_hash", input_hash_},
+              {"saved_at", static_cast<std::int64_t>(std::time(nullptr))},
+              {"cells", cells},
+              {"positions", positions},
+              {"given", given},
+              {"kept", kept},
+              {"totals", totals.to_json()}};
 }
 
 std::string Session::snapshot_name(const fs::path& output) const {

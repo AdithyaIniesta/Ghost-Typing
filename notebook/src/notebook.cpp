@@ -103,6 +103,16 @@ Notebook Notebook::with_cells(std::vector<Json> cells) const {
   return copy;
 }
 
+nlohmann::json Notebook::note(const char* key) const {
+  if (!document_.contains("metadata") || !document_["metadata"].is_object() || !document_["metadata"].contains(key)) return nullptr;
+  return nlohmann::json::parse(document_["metadata"][key].dump());
+}
+
+void Notebook::set_note(const char* key, const nlohmann::json& value) {
+  if (!document_.contains("metadata") || !document_["metadata"].is_object()) document_["metadata"] = Json::object();
+  document_["metadata"][key] = Json::parse(value.dump());
+}
+
 const Notebook::Json& Notebook::cell(std::size_t index) const { return document_["cells"].at(index); }
 
 std::string Notebook::to_text() const {

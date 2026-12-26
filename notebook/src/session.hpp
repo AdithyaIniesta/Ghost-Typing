@@ -25,6 +25,10 @@ class Session : public Project {
   std::filesystem::path suggested_output() const override;
   void create_output(const std::filesystem::path& output, bool replace) override;
   void request_output(const std::filesystem::path& output) override;
+  void continue_from(const std::filesystem::path& output) override;
+
+  // The notebook a typed file came from: where it was, or beside the file.
+  static std::filesystem::path original_of(const std::filesystem::path& typed, Store& store);
 
   nlohmann::json describe() const override;
   void settings_changed() override { read_settings(); }
@@ -67,11 +71,17 @@ class Session : public Project {
   void read_settings();
   void load_record(const nlohmann::json& record);
   std::vector<CellState> cells_from_record(const std::filesystem::path& output, const nlohmann::json& record) const;
+  static nlohmann::json record_of(const std::filesystem::path& output, const Store& store);
+  nlohmann::json record(const Cells& cells, const Totals& totals) const;
+  std::vector<CellState> cells_from_text(const Notebook& typed);
+  bool typed_from_here(const Notebook& typed) const;
+  void look_around();
+  bool same_original(const nlohmann::json& record) const;
   bool belongs_here(const std::filesystem::path& output, const nlohmann::json& record) const;
   bool worth_resuming(const nlohmann::json& record) const;
   std::filesystem::path checked_output(const std::filesystem::path& output) const;
   bool plan(Notebook notebook, std::string hash, std::vector<CellState> before, bool while_typing);
-  void write_output(const Cells& cells) const;
+  void write_output(const Cells& cells, const Totals& totals) const;
   void save_progress() const;
   void save_snapshot() const;
   std::string snapshot_name(const std::filesystem::path& output) const;

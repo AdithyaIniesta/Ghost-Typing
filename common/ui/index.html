@@ -19,7 +19,10 @@
 <main id="home" class="sheet" hidden>
   <h1 id="demo" aria-label="Type over the ghost"></h1>
   <p class="lead" data-word="lead"></p>
-  <button id="browse" class="primary large" type="button" data-word="browse"></button>
+  <div class="buttons">
+    <button id="browse" class="primary large" type="button" data-word="browse"></button>
+    <button class="continue large" type="button" hidden>Continue earlier work</button>
+  </div>
   <form id="path-form">
     <label for="path">Or paste its location</label>
     <div class="path-row">
@@ -46,6 +49,24 @@
   </div>
 </main>
 
+<!-- Earlier work was picked, but not what it was typed from -->
+<main id="locate" class="sheet" hidden>
+  <h1 data-word="locateTitle"></h1>
+  <p class="lead" data-word="locateText"></p>
+  <p class="location" id="locate-location"></p>
+  <div class="buttons">
+    <button id="locate-browse" class="primary large" type="button" data-word="browse"></button>
+    <button id="locate-back" class="large" type="button">Back</button>
+  </div>
+  <form id="locate-form">
+    <label for="locate-path">Or paste its location</label>
+    <div class="path-row">
+      <input id="locate-path" type="text" autocomplete="off" spellcheck="false">
+      <button type="submit">Open</button>
+    </div>
+  </form>
+</main>
+
 <!-- A new file for the typing -->
 <main id="create" class="sheet" hidden>
   <h1 data-word="createTitle"></h1>
@@ -60,6 +81,7 @@
     </div>
     <div class="buttons">
       <button class="primary large" type="submit" data-word="createButton"></button>
+      <button class="continue here large" type="button" hidden>Continue earlier work</button>
       <button id="create-back" class="large" type="button" data-word="another"></button>
     </div>
   </form>

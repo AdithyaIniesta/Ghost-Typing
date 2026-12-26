@@ -20,10 +20,14 @@ class NovelProject : public GroupedProject {
   void settings_changed() override;
   void resume() override;
   void request_output(const std::filesystem::path& output) override;
+  void continue_from(const std::filesystem::path& output) override;
+  static std::filesystem::path original_of(const std::filesystem::path& typed, Store& store);
   std::filesystem::path file_to_show() const override;
 
   // The LaTeX of one part, up to a position, for the pane beside the text.
   std::string latex_preview(std::size_t part, std::int64_t position);
+  // The words of every part and how far each is typed, for the highlighter.
+  nlohmann::json original_text() const;
   // Makes the PDF. Returns {"ok": bool, "file": name, "problem": text}.
   nlohmann::json render();
   std::string rendered_pdf() const;
@@ -35,8 +39,11 @@ class NovelProject : public GroupedProject {
   void continue_output() override;
   std::vector<std::string> texts_of(const Group& group) override;
   void write_output(const Group& group, const Parts& parts) override;
+  void progress_saved() override;
 
  private:
+  bool adopt(const std::filesystem::path& output);
+  void look_around();
   void use_book(const std::string& name);
   Style chosen_style() const;
   void write_document() const;

@@ -29,10 +29,11 @@ bool GroupedProject::belongs_here(const fs::path& output, const json& record) co
   return record.is_object() && record.value("input", "") == input_.u8string() && fs::is_directory(output, error);
 }
 
-std::string GroupedProject::storage_name() const { return "projects/" + fingerprint(output_.u8string()); }
+std::string GroupedProject::storage_name_of(const fs::path& output) { return "projects/" + fingerprint(output.u8string()); }
+std::string GroupedProject::storage_name() const { return storage_name_of(output_); }
 
 json GroupedProject::resume_offer() const {
-  const json saved = store_.read("projects/" + fingerprint(resumable_output_.u8string()) + ".json");
+  const json saved = store_.read(storage_name_of(resumable_output_) + ".json");
   std::size_t done = 0;
   if (saved.contains("groups"))
     for (const auto& item : saved["groups"].items())
@@ -245,6 +246,7 @@ void GroupedProject::save_progress() {
   progress_["totals"] = totals_.to_json();
   store_.write(storage_name() + ".json", progress_);
   store_.save_session(output_, json{{"input", input_.u8string()}, {"saved_at", static_cast<std::int64_t>(std::time(nullptr))}});
+  progress_saved();
 }
 
 json GroupedProject::describe() const {

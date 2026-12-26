@@ -104,8 +104,8 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
 #demo span.on { color: var(--ink); opacity: 1; }
 #demo span.at { box-shadow: inset 3px 0 0 var(--cursor); }
 
-#path-form { margin-top: 34px; }
-#path-form label { display: block; margin-bottom: 6px; }
+#path-form, #locate-form { margin-top: 34px; }
+#path-form label, #locate-form label { display: block; margin-bottom: 6px; }
 .path-row { display: flex; gap: 10px; }
 .path-row input { flex: 1; min-width: 0; }
 #create-form label { display: block; margin-bottom: 6px; }
@@ -169,6 +169,7 @@ kbd { font: 400 .82em "JetBrains Mono", Consolas, monospace; color: var(--soft);
 [data-ink="syntax"] .c.ok.k-number { color: var(--k-number); }
 [data-ink="syntax"] .c.ok.k-note { color: var(--k-note); }
 [data-ink="syntax"] .c.ok.k-call { color: var(--k-call); }
+.c.copied:not(.ok) { opacity: .55; }
 .c.at { box-shadow: inset 3px 0 0 var(--cursor); }
 .c.bad { background: var(--typo); color: var(--typo-ink); box-shadow: none; }
 .c.flash { background: var(--typo); color: var(--typo-ink); }

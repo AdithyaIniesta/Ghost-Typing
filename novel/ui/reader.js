@@ -37,12 +37,13 @@ const cleaned = (text) => text
 
 /* ---------- Pages to lines ---------- */
 
-async function readPage(pdf, number) {
+/** `fonts` false skips italics and bold, which is much faster. */
+async function readPage(pdf, number, fonts = true) {
   const page = await pdf.getPage(number);
   const [, , , height] = page.getViewport({ scale: 1 }).viewBox;
   const content = await page.getTextContent({ includeMarkedContent: false });
   // Font names tell italics and bold. They are known once the page is laid out.
-  await page.getOperatorList();
+  if (fonts) await page.getOperatorList();
   const styles = new Map();
   const styleOf = (fontName) => {
     if (!styles.has(fontName)) {
@@ -79,6 +80,7 @@ async function readPage(pdf, number) {
     const first = near.filter((piece) => Math.abs(piece.y - top) < 2).sort((p, q) => p.x - q.x)[0];
     if (new Set(near.map((piece) => Math.round(piece.y / 3))).size < 2 || first.x - cap.x > cap.size * 2) continue;
     first.text = cap.text.trim() + first.text;
+    first.cap = { ...cap, text: cap.text.trim() }; // where that letter is on the page
     dropCaps.push({ x: cap.x, bottom: cap.y - 1, top: top + 1 });
     cap.text = "";
   }
@@ -114,6 +116,7 @@ async function readPage(pdf, number) {
       page: number, y: line.y, size: line.size, runs, text: text.replace(/\s+/g, " ").trim(),
       left: dropCaps.find((cap) => line.y >= cap.bottom && line.y <= cap.top && visible[0].x > cap.x)?.x ?? visible[0].x,
       right: Math.max(...visible.map((piece) => piece.x + piece.width)), pageHeight: height,
+      pieces: line.pieces,
     });
   }
   return result;

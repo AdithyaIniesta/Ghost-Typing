@@ -43,6 +43,8 @@ class Project {
   virtual void create_output(const std::filesystem::path& output, bool replace) = 0;
   // An output named on the command line: continued or created if possible.
   virtual void request_output(const std::filesystem::path& output) = 0;
+  // Continues earlier work the person pointed at, wherever it is now.
+  virtual void continue_from(const std::filesystem::path&) {}
 
   virtual nlohmann::json describe() const = 0;
   // Bigger projects are typed one group (a file, a chapter) at a time.

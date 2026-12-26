@@ -104,6 +104,11 @@ class App {
       std::error_code error;
       if (fs::exists(sample, error)) result["sample"] = sample.u8string();
     }
+    if (!project_ && !looking_for_original_.empty()) {
+      result["screen"] = "locate";
+      result["locate"] = {{"outputName", looking_for_original_.filename().u8string()},
+                          {"outputFolder", looking_for_original_.parent_path().u8string()}};
+    }
     if (!project_) return result;
     const json first = project_->screen_before_typing();
     if (!first.is_null()) {
@@ -203,8 +208,38 @@ class App {
       store_.add_recent(opened->input());
       project_ = std::move(opened);
       wants_new_file_ = false;
+      looking_for_original_.clear();
       return state();
     });
+
+    // Earlier work from anywhere. "input" names the original, "here" means the
+    // one that is open; otherwise the typed file itself says what it came from.
+    if (program_.choose_typed) {
+      on_post("/api/browse-typed", [this](const json&) { return json{{"path", program_.choose_typed()}}; }, false);
+      on_post("/api/continue", [this](const json& body) {
+        const std::string text = cleaned_path(body.at("output").get<std::string>());
+        if (text.empty()) throw std::runtime_error("Enter a location");
+        const fs::path output = fs::absolute(fs::u8path(text)).lexically_normal();
+        std::error_code error;
+        if (!fs::exists(output, error)) throw std::runtime_error("There is nothing at " + output.u8string());
+        fs::path original;
+        if (body.contains("input")) original = fs::u8path(cleaned_path(body["input"].get<std::string>()));
+        else if (body.value("here", false)) original = opened().input();
+        else original = program_.original_of(output, store_);
+        if (original.empty()) {
+          project_.reset();
+          looking_for_original_ = output;
+          return state();
+        }
+        auto opened = program_.open(original, store_);
+        opened->continue_from(output);
+        store_.add_recent(opened->input());
+        project_ = std::move(opened);
+        wants_new_file_ = false;
+        looking_for_original_.clear();
+        return state();
+      });
+    }
 
     on_post("/api/choose", [this](const json& body) {
       if (body.at("resume").get<bool>()) opened().resume();
@@ -279,6 +314,7 @@ class App {
     on_post("/api/home", [this](const json&) {
       project_.reset();
       wants_new_file_ = false;
+      looking_for_original_.clear();
       return state();
     });
 
@@ -326,6 +362,7 @@ class App {
   Store& store_;
   std::unique_ptr<Project> project_;
   bool wants_new_file_ = false;  // chose a new file over continuing
+  fs::path looking_for_original_;  // typed work whose original has to be pointed out
   std::mutex mutex_;
   httplib::Server server_;
   std::string host_;

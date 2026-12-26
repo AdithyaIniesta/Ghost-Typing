@@ -15,6 +15,8 @@ Object.assign(app, {
     createNew: "Create a new file",
     another: "Choose another notebook",
     openAnother: "Open another notebook",
+    locateTitle: "Where is the original?",
+    locateText: "Choose the notebook this file was typed from. Then you continue where you stopped.",
     createTitle: "Create a file for your typing",
     createName: "File name",
     createFolder: "Folder",
@@ -31,10 +33,11 @@ Object.assign(app, {
   createText: (file) => `It will hold only what you type from ${file.name}, and it's saved after every cell.`,
   settings: [
     { key: "scope", label: "What I type", options: [["all", "Markdown and code"], ["code", "Code only"], ["markdown", "Markdown only"]] },
+    { key: "equations", label: "Equations in markdown", options: [["copy", "Copy them all for me"], ["big", "Copy only those on their own lines"], ["type", "I type them"]] },
     { key: "edited", label: "When a cell changed in the original", options: [["lines", "Type only the changed lines"], ["whole", "Type the whole cell again"]] },
     { key: "placeholders", label: "Cells I haven't typed", options: [["off", "Leave them out of my file"], ["on", "Show a note in their place"]] },
   ],
-  relayout: ["scope", "placeholders"],
+  relayout: ["scope", "placeholders", "equations"],
   filterCells: (cells, opened) => (opened.scope === "all" ? cells : cells.filter((cell) => cell.type === opened.scope)),
   cellName: (cell) => `${isMarkdown(cell) ? "Markdown" : "Code"} Cell ${cell.number}`,
   mapMark: (cell) => (isMarkdown(cell) ? "\u00B6" : ""),
@@ -43,10 +46,38 @@ Object.assign(app, {
     isMarkdown(cell)
       ? classifyBy(text, /(^#{1,6} .*)|(`[^`]+`)|(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)|(\*\*[^*\n]+\*\*)/gm, ["call", "text", "number", "word"])
       : classifyCode(text, "#"),
+  copied: (cell) => (isMarkdown(cell) && settings.equations !== "type" ? equations(cell.source, settings.equations === "copy") : []),
   hangs: (cell) => !isMarkdown(cell),
   notes: notesAbove,
   screens: { changes: showChanges },
 });
+
+/**
+ * Where the equations of a markdown text are, as [start, end], by the rules
+ * Jupyter uses. Dollar signs in code, and prices such as $5, aren't equations.
+ */
+function equations(text, small) {
+  const found = [];
+  // Whatever begins first wins, so a dollar inside code is never looked at.
+  const pattern = new RegExp([
+    "^[ \\t>]*(```+|~~~+)[^\\n]*\\n[\\s\\S]*?(?:^[ \\t>]*\\1[^\\n]*$|$(?![\\s\\S]))", // 1: a block of code
+    "(`+)(?!`)[\\s\\S]*?[^`]\\2(?!`)",                                          // 2: code in a sentence
+    "(\\$\\$[\\s\\S]+?\\$\\$)",                                                // 3: $$ ... $$
+    "(\\\\\\\\\\[[\\s\\S]+?\\\\\\\\\\]|\\\\\\[[\\s\\S]+?\\\\\\])",                       // 4: \\[ ... \\] and \[ ... \]
+    "(\\\\begin\\{([A-Za-z]+\\*?)\\}[\\s\\S]*?\\\\end\\{\\6\\})",                       // 5: \begin{align} ... \end{align}
+    "(\\\\\\\\\\([\\s\\S]+?\\\\\\\\\\)|\\\\\\((?:(?!\\n\\s*\\n)[\\s\\S])+?\\\\\\))",           // 7: \\( ... \\) and \( ... \)
+    "\\\\[\\s\\S]",                                                         // an escaped sign
+    "(\\$(?![\\s$])(?:\\\\[\\s\\S]|(?!\\n\\s*\\n)[^$\\\\])*?(?:\\\\[\\s\\S]|[^\\s$\\\\])\\$(?!\\d))", // 8: $...$
+    "(\\$[ \\t](?:\\\\[\\s\\S]|[^$\\n\\\\])*\\$(?!\\d))",                          // 9: $ ... $ with spaces inside
+  ].join("|"), "gm");
+  for (const match of text.matchAll(pattern)) {
+    const own = match[3] || match[4] || match[5];
+    // With spaces inside it could be two prices, unless it looks like mathematics.
+    const inline = match[7] || match[8] || (match[9] && /[\\^_=]/.test(match[9]) && match[9]);
+    if (own || (inline && small)) found.push([match.index, match.index + match[0].length]);
+  }
+  return found;
+}
 
 /** The text just above a code cell, for context. */
 function notesAbove(cell) {

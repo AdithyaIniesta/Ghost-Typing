@@ -55,11 +55,14 @@ class GroupedProject : public Project {
   virtual std::vector<std::string> texts_of(const Group& group) = 0;
   virtual void forget(const Group&) {}                               // before a group starts again
   virtual void write_output(const Group& group, const Parts& parts) = 0;
+  virtual void progress_saved() {}                                   // to keep a copy with the output
 
   const nlohmann::json& progress() const { return progress_; }
   nlohmann::json& progress() { return progress_; }
   const Group& find_group(const std::string& id) const;
   std::string storage_name() const;  // for files that belong to this output
+  static std::string storage_name_of(const std::filesystem::path& output);
+  void offer(const std::filesystem::path& output) { resumable_output_ = output; }
   std::string state_of(const Group& group) const;
   Parts parts_with_progress(const Group& group);
   void reload_group();

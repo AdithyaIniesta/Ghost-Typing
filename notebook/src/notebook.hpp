@@ -31,6 +31,10 @@ class Notebook {
   // This notebook with other cells; metadata and format stay.
   Notebook with_cells(std::vector<Json> cells) const;
 
+  // A program's own note in the notebook's metadata. Jupyter keeps it. Null if missing.
+  nlohmann::json note(const char* key) const;
+  void set_note(const char* key, const nlohmann::json& value);
+
   std::string to_text() const;
   void save(const std::filesystem::path& path) const;
 

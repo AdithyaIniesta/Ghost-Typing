@@ -19,6 +19,8 @@ int main(int argc, char** argv) {
   program.open = [](const std::filesystem::path& input, Store& store) { return std::make_unique<NovelProject>(input, store); };
   program.choose_input = [documents] { return platform::choose_file("Choose a novel to type", documents); };
   program.choose_output = [](const std::string&) { return platform::choose_folder("Choose where to put the new folder"); };
+  program.choose_typed = [] { return platform::choose_folder("Choose the folder Ghost Novel made for your book"); };
+  program.original_of = NovelProject::original_of;
   program.actions = {
       {"book", [novel](Project& project, const json& body) { novel(project).set_book(body.at("book")); }},
   };
@@ -27,6 +29,7 @@ int main(int argc, char** argv) {
        [novel](Project& project, const json& body) {
          return json{{"latex", novel(project).latex_preview(body.at("cell").get<std::size_t>(), body.at("position").get<std::int64_t>())}};
        }},
+      {"original", [novel](Project& project, const json&) { return novel(project).original_text(); }},
       {"render", [novel](Project& project, const json&) { return novel(project).render(); }},
   };
   program.downloads = {

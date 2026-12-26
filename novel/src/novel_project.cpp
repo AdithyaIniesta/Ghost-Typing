@@ -1,6 +1,7 @@
 #include "novel_project.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -15,6 +16,20 @@ namespace {
 const char* const kReadingVersion = "1";  // raise when the PDF reader improves
 const char* const kFonts[] = {"EBGaramond-Regular.ttf", "EBGaramond-Italic.ttf", "EBGaramond-Bold.ttf",
                               "EBGaramond-BoldItalic.ttf", "LICENSE-EBGaramond.txt"};
+
+// Progress travels inside the book's folder, so the folder alone is enough to
+// continue, on any PC and in any place.
+const char* const kProgressFolder = "ghost_novel_progress";
+
+json read_json(const fs::path& path) {
+  try {
+    json value = json::parse(read_file(path));
+    if (value.is_object()) return value;
+  } catch (const std::exception&) {
+    // Missing or damaged.
+  }
+  return json::object();
+}
 
 fs::path latex_folder() { return platform::program_folder() / "latex"; }
 
@@ -48,7 +63,142 @@ NovelProject::NovelProject(const fs::path& input, Store& store) : GroupedProject
   pdf_hash_ = fingerprint(bytes);
   style_ = chosen_style();
   const std::string name = "books/" + pdf_hash_ + "-" + kReadingVersion + ".json";
+  if (!can_resume()) look_around();
   if (store_.read(name).contains("chapters")) use_book(name);
+}
+
+// The PDF, the book's folder or both may have been moved since.
+void NovelProject::look_around() {
+  std::error_code error;
+  std::int64_t newest = -1;
+  fs::path found;
+  const json records = store_.sessions();
+  for (const auto& item : records.items()) {
+    const fs::path output = fs::u8path(item.key());
+    if (!item.value().is_object() || !fs::is_directory(output, error)) continue;
+    const std::int64_t saved_at = item.value().value("saved_at", std::int64_t{0});
+    if (saved_at <= newest) continue;
+    if (store_.read(storage_name_of(output) + ".json").value("book", "").rfind("books/" + pdf_hash_ + "-", 0) != 0) continue;
+    newest = saved_at;
+    found = output;
+  }
+  for (fs::directory_iterator it(input_.parent_path(), fs::directory_options::skip_permission_denied, error), end;
+       !error && it != end; it.increment(error)) {
+    std::error_code ignored;
+    if (!it->is_directory(ignored)) continue;
+    const json note = read_json(it->path() / kProgressFolder / "progress.json");
+    if (note.value("pdf_hash", "") != pdf_hash_) continue;
+    const std::int64_t saved_at = note.value("saved_at", std::int64_t{0});
+    if (saved_at <= newest) continue;
+    newest = saved_at;
+    found = it->path();
+  }
+  if (!found.empty() && adopt(found)) offer(found);
+}
+
+// Takes over the progress kept in a book's folder. False if there is none.
+bool NovelProject::adopt(const fs::path& output) {
+  const fs::path kept = output / kProgressFolder;
+  const json note = read_json(kept / "progress.json");
+  const std::string stored = storage_name_of(output) + ".json";
+  if (note.contains("progress") && note["progress"].is_object()) {
+    const std::string book = note["progress"].value("book", "");
+    // The name comes from a file, so it may only point into the books folder.
+    const std::string file = book.rfind("books/", 0) == 0 ? book.substr(6) : "";
+    if (!valid_file_name(file)) return false;
+    if (!store_.read(book).contains("chapters")) {
+      const json text = read_json(kept / "book.json");
+      if (!text.contains("chapters")) return false;
+      Book::from_json(text);
+      store_.write(book, text);
+    }
+    store_.write(stored, note["progress"]);
+    return true;
+  }
+  if (store_.read(stored).contains("groups")) return true;
+  // Folders from before version 2.1 that were moved: their record has the old place.
+  std::error_code error;
+  const json records = store_.sessions();
+  for (const auto& item : records.items()) {
+    const fs::path before = fs::u8path(item.key());
+    if (before.filename() != output.filename() || fs::exists(before, error)) continue;
+    const json progress = store_.read(storage_name_of(before) + ".json");
+    if (!progress.contains("groups")) continue;
+    store_.write(stored, progress);
+    return true;
+  }
+  return false;
+}
+
+void NovelProject::continue_from(const fs::path& output) {
+  std::error_code error;
+  if (!fs::is_directory(output, error)) throw std::runtime_error(output.u8string() + " isn't a folder");
+  const json note = read_json(output / kProgressFolder / "progress.json");
+  if (note.contains("pdf_hash") && note["pdf_hash"] != pdf_hash_ && note.value("name", "") != input_.filename().u8string())
+    throw std::runtime_error("This book was typed from " + note.value("name", "another PDF") + ". Choose that PDF");
+  if (!adopt(output)) throw std::runtime_error("There is no progress in " + output.filename().u8string() + ". Choose the folder that holds your .tex file");
+  const std::string book = store_.read(storage_name_of(output) + ".json").value("book", "");
+  if (!note.contains("pdf_hash") && book.rfind("books/" + pdf_hash_ + "-", 0) != 0)
+    throw std::runtime_error("That folder was typed from a different PDF. Choose the one it belongs to");
+  if (store_.read(book).contains("chapters")) use_book(book);
+  if (!book_) throw std::runtime_error("The text of this book is missing. Open the PDF first, then continue");
+  offer(output);
+  resume();
+}
+
+fs::path NovelProject::original_of(const fs::path& typed, Store& store) {
+  const json note = read_json(typed / kProgressFolder / "progress.json");
+  std::string from = note.value("pdf", "");
+  if (from.empty()) from = store.session(typed).value("input", "");
+  std::error_code error;
+  const json records = store.sessions();
+  if (from.empty())  // moved, from before version 2.1
+    for (const auto& item : records.items())
+      if (fs::u8path(item.key()).filename() == typed.filename() && !fs::exists(fs::u8path(item.key()), error)) from = item.value().value("input", "");
+  if (from.empty()) return {};
+  const fs::path pdf = fs::u8path(from);
+  for (const fs::path& place : {pdf, typed.parent_path() / pdf.filename(), typed / pdf.filename()})
+    if (fs::is_regular_file(place, error)) return place;
+  return {};
+}
+
+void NovelProject::progress_saved() {
+  if (!book_) return;
+  try {
+    const fs::path kept = output_ / kProgressFolder;
+    std::error_code error;
+    fs::create_directories(kept, error);
+    if (!fs::exists(kept / "book.json", error)) write_file_atomically(kept / "book.json", store_.read(book_name_).dump());
+    write_file_atomically(kept / "progress.json", json{{"about", "Ghost Novel continues your book from this file. Keep it with the .tex file."},
+                                                       {"pdf", input_.u8string()},
+                                                       {"name", input_.filename().u8string()},
+                                                       {"pdf_hash", pdf_hash_},
+                                                       {"saved_at", static_cast<std::int64_t>(std::time(nullptr))},
+                                                       {"progress", progress()}}.dump(1));
+  } catch (const std::exception&) {
+    // The program's own copy is saved already.
+  }
+}
+
+json NovelProject::original_text() const {
+  json chapters = json::array();
+  if (!book_) return json{{"chapters", chapters}};
+  const json& groups = progress().at("groups");
+  for (std::size_t i = 0; i < book_->chapters.size(); ++i) {
+    const std::vector<PagePart> words = cut_chapter(book_->chapters[i], Style::words);
+    const std::vector<PagePart> typed = style_ == Style::words ? words : cut_chapter(book_->chapters[i], style_);
+    const json saved = groups.value(std::to_string(i), json::object());
+    const json cells = saved.value("cells", json::object()), positions = saved.value("positions", json::object());
+    json parts = json::array();
+    for (std::size_t part = 0; part < words.size(); ++part) {
+      const std::string key = std::to_string(part);
+      parts.push_back({{"text", words[part].text},
+                       {"done", cells.value(key, "") == "typed"},
+                       {"started", beginning(typed.at(part).text, positions.value(key, std::int64_t{0}))}});
+    }
+    chapters.push_back(parts);
+  }
+  return json{{"chapters", chapters}};
 }
 
 json NovelProject::screen_before_typing() const {
@@ -106,10 +256,13 @@ void NovelProject::request_output(const fs::path& output) {
 void NovelProject::continue_output() {
   const std::string book = progress().value("book", "");
   if (!book.empty() && book != book_name_ && store_.read(book).contains("chapters")) use_book(book);
+  // A book goes on in the way it was typed, so half-typed parts keep their place.
   const std::string saved = progress().value("style", "words");
   if ((saved == "latex") != (style_ == Style::latex)) {
-    for (auto& item : progress()["groups"].items()) item.value()["positions"] = json::object();
-    progress()["style"] = style_ == Style::latex ? "latex" : "words";
+    json settings = store_.settings();
+    settings["style"] = saved == "latex" ? "latex" : "words";
+    store_.save_settings(settings);
+    style_ = chosen_style();
   }
   copy_fonts();
 }

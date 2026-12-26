@@ -6,13 +6,15 @@ const sheet = document.createElement("link");
 sheet.rel = "stylesheet";
 sheet.href = "/novel.css";
 document.head.append(sheet);
-const readerLoaded = new Promise((resolve, reject) => {
+const load = (address) => new Promise((resolve, reject) => {
   const script = document.createElement("script");
-  script.src = "/reader.js";
+  script.src = address;
   script.onload = resolve;
-  script.onerror = reject;
+  script.onerror = () => reject(new Error("A part of the program didn't load. Start it again."));
   document.head.append(script);
 });
+const readerLoaded = load("/reader.js");
+const originalLoaded = readerLoaded.then(() => load("/original.js"));
 
 const inLatex = () => session && session.style === "latex";
 
@@ -34,6 +36,8 @@ Object.assign(app, {
     createNew: "Create a new folder",
     another: "Choose another novel",
     openAnother: "Open another novel",
+    locateTitle: "Where is the novel?",
+    locateText: "Choose the PDF this book was typed from. Then you continue where you stopped.",
     createTitle: "Create a folder for your book",
     createName: "Folder name",
     createFolder: "Inside",
@@ -73,20 +77,59 @@ Object.assign(app, {
   groupFinished: (done, next) => toast(`${done.name} finished. Next: ${next.name}`),
   opened: () => {
     document.body.classList.toggle("prose", !inLatex());
-    $("side").hidden = inLatex();
   },
-  moved: showLatex,
+  started: () => {
+    $("side").hidden = false;
+    originalLoaded.then(() => original.open(session)).catch(() => {});
+  },
+  moved: (run) => {
+    if (sideTab === "latex") showLatex(run);
+    originalLoaded.then(() => original.follow()).catch(() => {});
+  },
   screens: { reading: readPdf },
 });
 
-/* ---------- The LaTeX being written ---------- */
+/* ---------- Beside the text: the original page, or the LaTeX being written ---------- */
 
-$("side").innerHTML = '<h2>Your LaTeX</h2><pre id="latex"></pre>';
+$("side").innerHTML = `
+  <header id="side-bar">
+    <button id="tab-original" type="button" aria-pressed="true">Original</button>
+    <button id="tab-latex" type="button" aria-pressed="false">LaTeX</button>
+    <kbd>F2</kbd>
+    <span class="gap"></span>
+    <span id="original-tools">
+      <button id="original-place" type="button" hidden>My place</button>
+      <button id="original-before" type="button" aria-label="Page before">&lsaquo;</button>
+      <span id="original-page"></span>
+      <button id="original-after" type="button" aria-label="Next page">&rsaquo;</button>
+    </span>
+  </header>
+  <div id="original"><p id="original-note" role="status"></p><div id="original-sheet" hidden></div></div>
+  <div id="latex-box" hidden><pre id="latex"></pre></div>`;
+
+let sideTab = "original";
+function showTab(name) {
+  sideTab = name;
+  for (const tab of ["original", "latex"]) $("tab-" + tab).setAttribute("aria-pressed", String(tab === name));
+  $("original").hidden = $("original-tools").hidden = name !== "original";
+  $("latex-box").hidden = name !== "latex";
+  latexShown = "";
+  if (name === "latex" && current) showLatex(current);
+  if (name === "original") originalLoaded.then(() => original.follow(true)).catch(() => {});
+  focusKeys();
+}
+$("tab-original").onclick = () => showTab("original");
+$("tab-latex").onclick = () => showTab("latex");
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "F2" || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  if (!event.repeat && !$("typing").hidden && !dialogOpen()) showTab(sideTab === "original" ? "latex" : "original");
+});
+
 let latexTimer = 0;
 let latexShown = "";
 
 function showLatex(run) {
-  if (inLatex()) return;
   const wanted = `${session.group}/${run.cell.index}/${run.at}`;
   if (latexTimer || wanted === latexShown) return;
   latexTimer = setTimeout(async () => {
@@ -96,7 +139,7 @@ function showLatex(run) {
     try {
       const { latex } = await call("latex", { cell: current.cell.index, position: placeOf(current) });
       $("latex").textContent = latex;
-      $("side").scrollTop = $("side").scrollHeight;
+      $("latex-box").scrollTop = $("latex-box").scrollHeight;
     } catch { /* the next key tries again */ }
     if (current && latexShown !== `${session.group}/${current.cell.index}/${current.at}`) showLatex(current);
   }, 120);

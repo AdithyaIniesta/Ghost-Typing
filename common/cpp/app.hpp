@@ -23,6 +23,11 @@ struct Program {
   std::function<std::string()> choose_input;
   std::function<std::string(const std::string&)> choose_output;
 
+  // For "Continue earlier work". Programs without it leave these empty.
+  std::function<std::string()> choose_typed;
+  // What the typed file or folder was typed from. Empty if it can't be found.
+  std::function<std::filesystem::path(const std::filesystem::path&, Store&)> original_of;
+
   // Extra buttons. An action changes something and the window is drawn again;
   // a question only returns an answer.
   std::vector<std::pair<std::string, Action>> actions;
