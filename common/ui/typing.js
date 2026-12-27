@@ -720,7 +720,7 @@ async function saveNow() {
   const { cell, cells } = app.words;
   $("saved-text").textContent = `${done} of ${typingCells.length} ${cells} finished${app.words.where || ""}.` +
     (parts.length ? ` The typed part of ${cell.toLowerCase()} ${parts.join(", ")} is saved too.` : "") +
-    (waiting ? " Jupyter is running a cell, so the file is updated when it has finished." : "");
+    (waiting ? " Your progress is safe. The file itself follows in a few seconds, or when the cell that is running in Jupyter has finished." : "");
   drawLocation($("saved-location"));
   $("saved").showModal();
 }
