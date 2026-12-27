@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
@@ -40,6 +41,8 @@ class Session : public Project {
   void save() override;
   bool waiting() const override { return waiting_; }
   void finish() override;
+  void came_back() override { hold_until_ = Clock::now() + std::chrono::seconds(3); }
+  void look_after() override;
   std::filesystem::path file_to_show() const override { return output_; }
 
   // Reads the original again. If something that matters changed, the changes
@@ -49,6 +52,7 @@ class Session : public Project {
   void drop_changes();
 
  private:
+  using Clock = std::chrono::steady_clock;
   using Cells = std::map<std::size_t, CellState>;  // cells that can be typed, by index
 
   // A deleted cell the person wanted to keep, placed after original cell `after`.
@@ -84,6 +88,8 @@ class Session : public Project {
   std::filesystem::path checked_output(const std::filesystem::path& output) const;
   bool plan(Notebook notebook, std::string hash, std::vector<CellState> before, bool while_typing);
   void write_output(const Cells& cells, const Totals& totals);
+  bool changed_elsewhere() const;
+  bool others_at_work() const;
   static bool is_known(const Notebook::Json& cell, const std::string& source, const CellState& known, bool by_text);
   static bool can_tell_cells(const Notebook& file, const std::vector<CellState>& known);
   static std::vector<KeptCell> own_cells(const Notebook& file, const std::vector<CellState>& known, bool by_text);
@@ -104,6 +110,10 @@ class Session : public Project {
   bool placeholders_ = false;
   bool waiting_ = false;       // Jupyter is busy with the file, so it is written later
   bool finishing_ = false;     // no more waiting
+  bool only_repair_ = false;   // write only if something is missing in the file
+  Clock::time_point hold_until_{};
+  std::filesystem::file_time_type written_at_{};  // when this program wrote the file
+  std::uintmax_t written_size_ = 0;
   bool start_over_ = false;    // the file on disk is to be replaced, not merged
   std::unique_ptr<Pending> pending_;
   mutable std::string notice_;  // shown once when typing opens

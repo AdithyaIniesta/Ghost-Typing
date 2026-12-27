@@ -35,6 +35,8 @@ class Notebook {
   nlohmann::json note(const char* key) const;
   void set_note(const char* key, const nlohmann::json& value);
 
+  bool same_cells(const Notebook& other) const;  // same kinds and texts in the same order
+
   std::string to_text() const;
   void save(const std::filesystem::path& path) const;
 

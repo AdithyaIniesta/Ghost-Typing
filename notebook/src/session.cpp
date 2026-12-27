@@ -609,7 +609,7 @@ void Session::request_output(const fs::path& output) {
 // of cells that were run, changes to finished cells, and cells that were added.
 void Session::write_output(const Cells& cells, const Totals& totals) {
   // The progress is in the store at once; only the file waits.
-  waiting_ = !start_over_ && !finishing_ && jupyter_is_working_on(output_);
+  waiting_ = !start_over_ && !finishing_ && others_at_work();
   if (waiting_) return;
   std::unique_ptr<Notebook> disk;
   std::error_code error;
@@ -687,8 +687,13 @@ void Session::write_output(const Cells& cells, const Totals& totals) {
     add_kept(static_cast<long>(i));
   }
   Notebook file = original_.with_cells(std::move(result));
-  file.set_note(kProgress, record(cells, totals));
-  file.save(output_);
+  const bool complete = only_repair_ && disk && same_layout && file.same_cells(*disk);
+  if (!complete) {
+    file.set_note(kProgress, record(cells, totals));
+    file.save(output_);
+  }
+  written_at_ = fs::last_write_time(output_, error);
+  written_size_ = fs::file_size(output_, error);
 }
 
 bool Session::is_known(const Notebook::Json& cell, const std::string& source, const CellState& known, bool by_text) {
@@ -764,6 +769,37 @@ void Session::set_position(std::size_t index, std::int64_t position) {
 void Session::save() {
   write_output(cells_, totals_);
   save_progress();
+}
+
+bool Session::changed_elsewhere() const {
+  std::error_code error;
+  const auto at = fs::last_write_time(output_, error);
+  if (error || written_size_ == 0) return false;
+  return at != written_at_ || fs::file_size(output_, error) != written_size_;
+}
+
+// An editor such as VS Code or Jupyter that has the file open stores results a
+// moment after a cell has run. A change before that would cost the results, or
+// make VS Code stop following the file.
+bool Session::others_at_work() const {
+  if (Clock::now() < hold_until_) return true;
+  if (changed_elsewhere()) {
+    std::error_code error;
+    const auto age = fs::file_time_type::clock::now() - fs::last_write_time(output_, error);
+    if (!error && age >= age.zero() && age < std::chrono::milliseconds(2000)) return true;
+  }
+  return jupyter_is_working_on(output_);
+}
+
+void Session::look_after() {
+  if (waiting_ || !changed_elsewhere()) return;
+  only_repair_ = true;
+  try {
+    write_output(cells_, totals_);
+  } catch (const std::exception&) {
+    // The next save will say what is wrong.
+  }
+  only_repair_ = false;
 }
 
 void Session::finish() {

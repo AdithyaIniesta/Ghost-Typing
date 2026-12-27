@@ -729,16 +729,27 @@ async function saveNow() {
  * Saving without being asked: after a pause of a second, and every few seconds
  * while typing goes on. It never gets in the way of the keys.
  */
-const quiet = { cell: null, at: 0, seen: 0, since: 0, saved: 0, saving: false, failed: 0, waiting: false };
+const quiet = { cell: null, at: 0, seen: 0, since: 0, saved: 0, saving: false, failed: 0, waiting: false, looked: 0 };
+/** The file may be open in another program: the server looks whether it is still complete. */
+async function lookAfter(body) {
+  quiet.looked = performance.now();
+  if (!session || closed || !app.savesAlone()) return;
+  try { if ((await call("look", body)).waiting) { quiet.waiting = true; quiet.saved = performance.now(); } } catch (error) { /* asked again */ }
+}
+addEventListener("focus", () => lookAfter({ back: true }));
 async function saveQuietly() {
   if (busy || closed || quiet.saving || !session) return;
   const now = performance.now();
   // Another program had the file. Once it is free, everything is written.
   if (quiet.waiting && now - quiet.saved > 1000) quiet.at = -1;
-  else if (!current || !app.savesAlone() || $("typing").hidden) return;
+  else if (!current || !app.savesAlone() || $("typing").hidden) {
+    if (!current && now - quiet.looked > 2000) await lookAfter({});
+    return;
+  }
   if (!current) { await saveWaiting(); return; }
   if (quiet.cell !== current.cell && !quiet.waiting) Object.assign(quiet, { cell: current.cell, at: current.at, seen: current.at, saved: now });
   if (quiet.seen !== current.at) { quiet.seen = current.at; quiet.since = now; }
+  if (!quiet.waiting && current.at === quiet.at && now - quiet.looked > 2000) { await lookAfter({}); return; }
   if (!quiet.waiting && (current.at === quiet.at || (now - quiet.since < 1000 && now - quiet.saved < 4000))) return;
   if (quiet.waiting && now - quiet.saved <= 1000) return;
   const run = current;

@@ -290,6 +290,14 @@ class App {
       return json{{"saved", true}, {"waiting", waiting}};
     });
 
+    // Asked every few seconds, and when the window gets the focus again.
+    on_post("/api/look", [this](const json& body) {
+      if (!project_ || !project_->ready()) return json{{"waiting", false}};
+      if (body.value("back", false)) project_->came_back();
+      else project_->look_after();
+      return json{{"waiting", project_->waiting()}};
+    });
+
     // Saves this file or chapter, then opens another.
     on_post("/api/group", [this](const json& body) {
       Project& project = typing(body);

@@ -60,6 +60,10 @@ class Project {
   virtual void save() = 0;
   // True if the file has to wait for another program. Save again in a moment.
   virtual bool waiting() const { return false; }
+  // The person came back from another window, where they may have changed the file.
+  virtual void came_back() {}
+  // Another program may have written the file. Puts back what is missing in it.
+  virtual void look_after() {}
   virtual void finish() {}  // the program ends: write what still waits
 
   virtual std::filesystem::path file_to_show() const = 0;

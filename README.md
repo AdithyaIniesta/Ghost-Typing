@@ -83,7 +83,9 @@ Ghost Type saves by itself when you pause for a second, and every few seconds wh
 2. Start JupyterLab again and open your **typed** notebook, the one that ends in `_typed`.
 3. Type in Ghost Type. The notebook changes about a second later, with headings and equations drawn.
 
-You can run finished cells in Jupyter while you type. Results, changes to finished cells and cells you add there are kept. Only the cell you are typing belongs to Ghost Type, so don't edit that one in Jupyter.
+**In VS Code** no add-on is needed, but Auto Save has to be on: in the menu choose **File**, then **Auto Save**. Without it, VS Code stops following the file as soon as a cell has run, with or without an error, because it holds the result unsaved. If VS Code says that the file is newer, choose **Overwrite**: your result stays, and Ghost Type puts your typed text back a few seconds later. That needs Ghost Type to be open with this notebook.
+
+You can run finished cells in Jupyter or VS Code while you type. Results, changes to finished cells and cells you add there are kept. Only the cell you are typing belongs to Ghost Type, so don't edit that one in Jupyter.
 
 While a cell is running, the notebook waits and catches up when the results are saved. To know this, Ghost Type asks the Jupyter on your own PC whether it is busy, using the note Jupyter leaves for local programs. Nothing leaves your PC.
 

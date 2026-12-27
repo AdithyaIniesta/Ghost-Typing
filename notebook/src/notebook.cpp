@@ -115,6 +115,13 @@ void Notebook::set_note(const char* key, const nlohmann::json& value) {
 
 const Notebook::Json& Notebook::cell(std::size_t index) const { return document_["cells"].at(index); }
 
+bool Notebook::same_cells(const Notebook& other) const {
+  if (cell_count() != other.cell_count()) return false;
+  for (std::size_t i = 0; i < cell_count(); ++i)
+    if (cell_type(i) != other.cell_type(i) || source(i) != other.source(i)) return false;
+  return true;
+}
+
 std::string Notebook::to_text() const {
   // Same layout Jupyter writes: one-space indent, UTF-8 text, final newline.
   return document_.dump(1) + "\n";
