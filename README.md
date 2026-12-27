@@ -75,6 +75,20 @@ LaTeX equations in markdown are copied for you, exactly as they are in the origi
 
 It knows `$...$`, `$$...$$`, `\(...\)`, `\[...\]` and `\begin{...}...\end{...}`. Dollar signs in code, and prices such as $5, are left alone.
 
+### See it live in Jupyter
+
+Ghost Type saves by itself when you pause for a second, and every few seconds while you go on typing. JupyterLab can follow along:
+
+1. Double-click `live_jupyter.bat` once. It adds the free, official add-on Jupyter Collaboration to your JupyterLab.
+2. Start JupyterLab again and open your **typed** notebook, the one that ends in `_typed`.
+3. Type in Ghost Type. The notebook changes about a second later, with headings and equations drawn.
+
+You can run finished cells in Jupyter while you type. Results, changes to finished cells and cells you add there are kept. Only the cell you are typing belongs to Ghost Type, so don't edit that one in Jupyter.
+
+While a cell is running, the notebook waits and catches up when the results are saved. To know this, Ghost Type asks the Jupyter on your own PC whether it is busy, using the note Jupyter leaves for local programs. Nothing leaves your PC.
+
+If you don't want this, choose **No** under **Save while you type** in Settings.
+
 ### When you change the original notebook
 
 Ghost Type compares the original with what you typed each time you open it, and when you press **Check for changes**. It lists new, edited, deleted and moved cells first. Then you type only what's new: new cells, and the changed lines of edited cells. In Settings you can choose to type the whole cell again.
@@ -83,7 +97,7 @@ Deleted cells are removed from your file if you agree, after a backup is saved b
 
 ### What gets saved
 
-- Your file holds only what you have typed: finished cells and the typed part of unfinished ones. Cells you skipped or haven't started aren't in it. A setting can show "Cell 3: not typed yet" in their place, so the others keep their position.
+- Your file holds only what you have typed, and what you add to it in Jupyter: finished cells and the typed part of unfinished ones. Cells you skipped or haven't started aren't in it. A setting can show "Cell 3: not typed yet" in their place, so the others keep their position.
 - It is saved after every finished cell. Typed cells are stored as a list of lines. Code cells also get empty `outputs` and `execution_count: null`.
 - Notebook metadata and kernel details are copied, so the file opens in Jupyter.
 - If you quit in the middle of a cell, opening the original notebook again offers to continue from there.

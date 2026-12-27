@@ -34,6 +34,7 @@ Object.assign(app, {
   settings: [
     { key: "scope", label: "What I type", options: [["all", "Markdown and code"], ["code", "Code only"], ["markdown", "Markdown only"]] },
     { key: "equations", label: "Equations in markdown", options: [["copy", "Copy them all for me"], ["big", "Copy only those on their own lines"], ["type", "I type them"]] },
+    { key: "live", label: "Save while you type", options: [["on", "Yes, so an open Jupyter can follow"], ["off", "No, only finished cells and Save"]] },
     { key: "edited", label: "When a cell changed in the original", options: [["lines", "Type only the changed lines"], ["whole", "Type the whole cell again"]] },
     { key: "placeholders", label: "Cells I haven't typed", options: [["off", "Leave them out of my file"], ["on", "Show a note in their place"]] },
   ],
@@ -46,6 +47,7 @@ Object.assign(app, {
     isMarkdown(cell)
       ? classifyBy(text, /(^#{1,6} .*)|(`[^`]+`)|(\$\$[\s\S]+?\$\$|\$[^$\n]+\$)|(\*\*[^*\n]+\*\*)/gm, ["call", "text", "number", "word"])
       : classifyCode(text, "#"),
+  savesAlone: () => settings.live !== "off",
   copied: (cell) => (isMarkdown(cell) && settings.equations !== "type" ? equations(cell.source, settings.equations === "copy") : []),
   hangs: (cell) => !isMarkdown(cell),
   notes: notesAbove,

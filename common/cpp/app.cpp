@@ -268,7 +268,7 @@ class App {
     on_post("/api/complete", [this](const json& body) {
       typing(body).complete(body.at("cell").get<std::size_t>(), body.at("text").get<std::string>(),
                             Totals::from_json(body.value("added", json::object())));
-      return json{{"saved", true}};
+      return json{{"saved", true}, {"waiting", project_->waiting()}};
     });
 
     on_post("/api/skip", [this](const json& body) {
@@ -279,13 +279,15 @@ class App {
     // Saves what has been typed so far; "quit" also ends the program.
     on_post("/api/save", [this](const json& body) {
       if (project_ && project_->ready()) save_progress(typing(body), body);
+      const bool waiting = project_ && project_->ready() && project_->waiting();
       if (body.value("quit", false)) {
+        if (waiting) project_->finish();
         std::thread([this] {
           std::this_thread::sleep_for(std::chrono::milliseconds(600));
           server_.stop();
         }).detach();
       }
-      return json{{"saved", true}};
+      return json{{"saved", true}, {"waiting", waiting}};
     });
 
     // Saves this file or chapter, then opens another.
@@ -333,6 +335,7 @@ class App {
       closing_ = true;
       last_contact_ = Clock::now().time_since_epoch().count();
       if (project_ && project_->ready() && body.contains("positions")) save_progress(typing(body), body);
+      if (project_ && project_->ready() && project_->waiting()) project_->finish();
       return json::object();
     });
 

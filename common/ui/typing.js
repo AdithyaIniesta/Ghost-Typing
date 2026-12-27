@@ -24,6 +24,7 @@ const app = {
   accepts: (letter, wanted) => letter === wanted,   // may a key stand for this character?
   isFilledIn: (letter) => letter < " " || letter > "~", // characters no keyboard has
   filterCells: (cells) => cells,
+  savesAlone: () => false,                          // save in short pauses, without being asked
   copied: () => [],                                 // [start, end] of text that is filled in, not typed
   started: () => {},                                // a notebook, file or chapter was opened
   opened: () => {},                                 // a cell was opened
@@ -567,7 +568,11 @@ async function finishCell() {
   busy = true;
   const run = current;
   const added = measure(run);
-  const saved = await attempt(() => call("complete", { cell: run.cell.index, text: run.text, added }), finishCell);
+  const saved = await attempt(async () => {
+    const answer = await call("complete", { cell: run.cell.index, text: run.text, added });
+    quiet.waiting = Boolean(answer.waiting);
+    quiet.saved = performance.now();
+  }, finishCell);
   busy = false;
   if (!saved) return;
   markSent(run);
@@ -704,7 +709,8 @@ async function saveNow() {
   busy = true;
   const run = current;
   const body = progress();
-  const saved = await attempt(() => call("save", body), saveNow);
+  let waiting = false;
+  const saved = await attempt(async () => { waiting = quiet.waiting = Boolean((await call("save", body)).waiting); }, saveNow);
   busy = false;
   if (!saved) return;
   if (run) markSent(run); else clearCarried();
@@ -713,10 +719,55 @@ async function saveNow() {
   const parts = typingCells.filter((cell) => body.positions[cell.index] > 0).map((cell) => cell.number);
   const { cell, cells } = app.words;
   $("saved-text").textContent = `${done} of ${typingCells.length} ${cells} finished${app.words.where || ""}.` +
-    (parts.length ? ` The typed part of ${cell.toLowerCase()} ${parts.join(", ")} is saved too.` : "");
+    (parts.length ? ` The typed part of ${cell.toLowerCase()} ${parts.join(", ")} is saved too.` : "") +
+    (waiting ? " Jupyter is running a cell, so the file is updated when it has finished." : "");
   drawLocation($("saved-location"));
   $("saved").showModal();
 }
+
+/*
+ * Saving without being asked: after a pause of a second, and every few seconds
+ * while typing goes on. It never gets in the way of the keys.
+ */
+const quiet = { cell: null, at: 0, seen: 0, since: 0, saved: 0, saving: false, failed: 0, waiting: false };
+async function saveQuietly() {
+  if (busy || closed || quiet.saving || !session) return;
+  const now = performance.now();
+  // Another program had the file. Once it is free, everything is written.
+  if (quiet.waiting && now - quiet.saved > 1000) quiet.at = -1;
+  else if (!current || !app.savesAlone() || $("typing").hidden) return;
+  if (!current) { await saveWaiting(); return; }
+  if (quiet.cell !== current.cell && !quiet.waiting) Object.assign(quiet, { cell: current.cell, at: current.at, seen: current.at, saved: now });
+  if (quiet.seen !== current.at) { quiet.seen = current.at; quiet.since = now; }
+  if (!quiet.waiting && (current.at === quiet.at || (now - quiet.since < 1000 && now - quiet.saved < 4000))) return;
+  if (quiet.waiting && now - quiet.saved <= 1000) return;
+  const run = current;
+  quiet.cell = run.cell;
+  const body = progress();
+  markSent(run);
+  quiet.saving = true;
+  quiet.at = run.at;
+  try {
+    quiet.waiting = (await call("save", body)).waiting;
+    addTotals(body.added);
+    quiet.failed = 0;
+  } catch (error) {
+    for (const key of Object.keys(carried)) carried[key] += body.added[key];
+    quiet.at = -1; // tried again in a moment
+    quiet.failed += 1;
+    if (quiet.failed === 5) toast("Your file can't be saved right now. Press Ctrl+S to see why.");
+  }
+  quiet.saved = performance.now();
+  quiet.saving = false;
+}
+/** The same when nothing is left to type. */
+async function saveWaiting() {
+  quiet.saving = true;
+  try { quiet.waiting = (await call("save", {})).waiting; } catch (error) { /* tried again */ }
+  quiet.saved = performance.now();
+  quiet.saving = false;
+}
+setInterval(saveQuietly, 250);
 
 async function saveAndQuit() {
   if (busy || closed) return;

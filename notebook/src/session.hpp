@@ -38,6 +38,8 @@ class Session : public Project {
   void set_position(std::size_t cell, std::int64_t position) override;
   void add(const Totals& added) override { totals_.add(added); }
   void save() override;
+  bool waiting() const override { return waiting_; }
+  void finish() override;
   std::filesystem::path file_to_show() const override { return output_; }
 
   // Reads the original again. If something that matters changed, the changes
@@ -81,7 +83,10 @@ class Session : public Project {
   bool worth_resuming(const nlohmann::json& record) const;
   std::filesystem::path checked_output(const std::filesystem::path& output) const;
   bool plan(Notebook notebook, std::string hash, std::vector<CellState> before, bool while_typing);
-  void write_output(const Cells& cells, const Totals& totals) const;
+  void write_output(const Cells& cells, const Totals& totals);
+  static bool is_known(const Notebook::Json& cell, const std::string& source, const CellState& known, bool by_text);
+  static bool can_tell_cells(const Notebook& file, const std::vector<CellState>& known);
+  static std::vector<KeptCell> own_cells(const Notebook& file, const std::vector<CellState>& known, bool by_text);
   void save_progress() const;
   void save_snapshot() const;
   std::string snapshot_name(const std::filesystem::path& output) const;
@@ -97,6 +102,9 @@ class Session : public Project {
   std::string scope_ = "all";  // cell type to type
   bool whole_cells_ = false;   // retype edited cells completely
   bool placeholders_ = false;
+  bool waiting_ = false;       // Jupyter is busy with the file, so it is written later
+  bool finishing_ = false;     // no more waiting
+  bool start_over_ = false;    // the file on disk is to be replaced, not merged
   std::unique_ptr<Pending> pending_;
   mutable std::string notice_;  // shown once when typing opens
 

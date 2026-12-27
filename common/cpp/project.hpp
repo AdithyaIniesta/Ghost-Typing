@@ -58,6 +58,9 @@ class Project {
   virtual void set_position(std::size_t cell, std::int64_t position) = 0;
   virtual void add(const Totals& added) = 0;
   virtual void save() = 0;
+  // True if the file has to wait for another program. Save again in a moment.
+  virtual bool waiting() const { return false; }
+  virtual void finish() {}  // the program ends: write what still waits
 
   virtual std::filesystem::path file_to_show() const = 0;
 };

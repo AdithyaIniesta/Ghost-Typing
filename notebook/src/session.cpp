@@ -1,10 +1,14 @@
 #include "session.hpp"
 
+#include "jupyter.hpp"
+
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -16,7 +20,14 @@ const char* const kPlaceholder = "ghost_type_placeholder";
 // Progress travels inside the typed notebook, so the file alone is enough to
 // continue, on any PC and in any folder.
 const char* const kProgress = "ghost_type_progress";
+// Older notebooks have no cell ids. There, a cell carries its place in the original.
+const char* const kPlace = "ghost_type_cell";
 constexpr std::uintmax_t kLargestNotebook = 64 * 1024 * 1024;
+
+long place_of(const Notebook::Json& cell) {
+  if (!cell.contains("metadata") || !cell["metadata"].contains(kPlace) || !cell["metadata"][kPlace].is_number_integer()) return -1;
+  return cell["metadata"][kPlace].get<long>();
+}
 
 std::string first_line(const std::string& text) {
   for (const std::string& line : split_lines(text))
@@ -114,13 +125,16 @@ bool Session::same_original(const json& record) const {
 }
 
 json Session::record_of(const fs::path& output, const Store& store) {
+  const json stored = store.session(output);
   try {
     const json inside = Notebook::load(output).note(kProgress);
-    if (inside.is_object() && inside.contains("cells") && inside["cells"].is_object()) return inside;
+    if (inside.is_object() && inside.contains("cells") && inside["cells"].is_object() &&
+        inside.value("saved_at", std::int64_t{0}) >= stored.value("saved_at", std::int64_t{0}))
+      return inside;  // otherwise Jupyter put back an older copy
   } catch (const std::exception&) {
     // Unreadable: the copy in the store may still help.
   }
-  return store.session(output);
+  return stored;
 }
 
 fs::path Session::original_of(const fs::path& typed, Store& store) {
@@ -357,6 +371,9 @@ void Session::resume() {
       file.set_note(kProgress, this->record(cells_, totals_));
       file.save(output_);
     }
+    // The last words may still be missing if the program ended while Jupyter was busy.
+    const json inside = file.note(kProgress);
+    if (inside.is_object() && inside.value("saved_at", std::int64_t{0}) < record.value("saved_at", std::int64_t{0})) save();
     save_progress();
     save_snapshot();
     return;
@@ -489,6 +506,18 @@ void Session::apply_changes(bool remove_deleted) {
     }
 
   std::error_code error;
+  // Cells added in Jupyter since the last save.
+  if (fs::exists(output, error)) {
+    const Notebook there_now = Notebook::load(output);
+    std::vector<KeptCell> own;
+    if (can_tell_cells(there_now, pending.before)) own = own_cells(there_now, pending.before, true);
+    for (KeptCell& entry : own) {
+      const bool there = std::any_of(kept.begin(), kept.end(), [&](const KeptCell& other) {
+        return other.cell.value("id", "") == entry.cell.value("id", "") && other.cell["source"] == entry.cell["source"];
+      });
+      if (!there) kept.push_back({remapped(entry.after), entry.cell});
+    }
+  }
   if (remove_deleted && !pending.changes.deleted.empty() && fs::exists(output, error)) {
     const fs::path backup = backup_name(output);
     fs::copy_file(output, backup, error);
@@ -546,13 +575,16 @@ void Session::create_output(const fs::path& output, bool replace) {
   kept_.clear();
   totals_ = Totals{};
   output_ = checked;
+  start_over_ = true;
   try {
     save();
     save_snapshot();
   } catch (...) {
+    start_over_ = false;
     output_.clear();
     throw;
   }
+  start_over_ = false;
 }
 
 void Session::request_output(const fs::path& output) {
@@ -572,7 +604,65 @@ void Session::request_output(const fs::path& output) {
 // Finished cells and the typed part of unfinished ones, in the order of the
 // original. Skipped cells and cells not started are left out or, if the person
 // wants that, shown as a short note.
-void Session::write_output(const Cells& cells, const Totals& totals) const {
+//
+// The file may be open in Jupyter meanwhile. What was done there stays: results
+// of cells that were run, changes to finished cells, and cells that were added.
+void Session::write_output(const Cells& cells, const Totals& totals) {
+  // The progress is in the store at once; only the file waits.
+  waiting_ = !start_over_ && !finishing_ && jupyter_is_working_on(output_);
+  if (waiting_) return;
+  std::unique_ptr<Notebook> disk;
+  std::error_code error;
+  for (int attempt = 0; attempt < 5 && !disk && !start_over_ && fs::exists(output_, error); ++attempt) {
+    try {
+      disk = std::make_unique<Notebook>(Notebook::load(output_));
+    } catch (const std::exception&) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(60));  // Jupyter may be writing it
+    }
+  }
+  json written = disk ? disk->note(kProgress) : json();
+  if (!written.is_object()) written = json::object();
+  const bool same_layout = written.value("input_hash", "") == input_hash_;
+  const json finished = same_layout ? written.value("cells", json::object()) : json::object();
+  if (same_layout) {
+    std::vector<CellState> known;
+    for (std::size_t i = 0; i < original_.cell_count(); ++i) {
+      CellState state;
+      state.index = i;
+      state.type = original_.cell_type(i);
+      state.id = original_.cell_id(i);
+      state.text = original_.source(i);
+      known.push_back(state);
+    }
+    if (can_tell_cells(*disk, known)) kept_ = own_cells(*disk, known, false);
+  }
+  std::vector<bool> used(disk ? disk->cell_count() : 0, false);
+  // The cell as it goes into the file.
+  const auto merged = [&](std::size_t index, const CellState& state, const std::string& text) {
+    Notebook::Json cell = original_.typed_cell(index, text);
+    if (state.id.empty()) cell["metadata"][kPlace] = index;
+    for (std::size_t k = 0; k < used.size(); ++k) {
+      const Notebook::Json& there = disk->cell(k);
+      if (used[k] || disk->cell_type(k) != state.type) continue;
+      if (there.contains("metadata") && there["metadata"].contains(kPlaceholder)) continue;
+      const std::string source = disk->source(k);
+      const bool same_cell = !state.id.empty()                       ? disk->cell_id(k) == state.id
+                             : same_layout && place_of(there) >= 0 ? place_of(there) == static_cast<long>(index)
+                                                                   : source == text;
+      if (!same_cell) continue;
+      used[k] = true;
+      const bool was_finished = finished.value(std::to_string(index), "") == "typed" && state.status == Status::typed;
+      const bool older = source.size() < text.size() && text.rfind(source, 0) == 0;
+      if (was_finished && !older) return there;
+      if (state.type == "code" && (same_layout || source == text)) {
+        if (there.contains("outputs")) cell["outputs"] = there["outputs"];
+        if (there.contains("execution_count")) cell["execution_count"] = there["execution_count"];
+      }
+      break;
+    }
+    return cell;
+  };
+
   std::vector<Notebook::Json> result;
   const auto add_kept = [&](long after) {
     for (const KeptCell& kept : kept_)
@@ -587,7 +677,7 @@ void Session::write_output(const Cells& cells, const Totals& totals) const {
       if (in_scope(state)) ++number;
       const std::string text = typed_text(state);
       if (!text.empty()) {
-        result.push_back(original_.typed_cell(i, text));
+        result.push_back(merged(i, state, text));
       } else if (placeholders_ && in_scope(state)) {
         Notebook::Json note = original_.new_cell("markdown", "*Cell " + std::to_string(number) + ": not typed yet*", state.id);
         note["metadata"][kPlaceholder] = true;
@@ -599,6 +689,44 @@ void Session::write_output(const Cells& cells, const Totals& totals) const {
   Notebook file = original_.with_cells(std::move(result));
   file.set_note(kProgress, record(cells, totals));
   file.save(output_);
+}
+
+bool Session::is_known(const Notebook::Json& cell, const std::string& source, const CellState& known, bool by_text) {
+  const std::string id = cell.value("id", "");
+  if (known.id.empty() && place_of(cell) >= 0) return place_of(cell) == static_cast<long>(known.index);
+  if (!id.empty() && id == known.id) return true;
+  if (!id.empty() && !known.id.empty() && !by_text) return false;
+  if (known.id.empty()) return blank(source);  // it has no mark, so it is the person's
+  return cell.value("cell_type", "") == known.type && known.text.rfind(source, 0) == 0;
+}
+
+// Files from before version 2.2 have no marks where ids are missing.
+bool Session::can_tell_cells(const Notebook& file, const std::vector<CellState>& known) {
+  if (std::none_of(known.begin(), known.end(), [](const CellState& state) { return state.id.empty(); })) return true;
+  for (std::size_t k = 0; k < file.cell_count(); ++k)
+    if (place_of(file.cell(k)) >= 0) return true;
+  return false;
+}
+
+// Cells of a typed file that come from the person, not from the original.
+std::vector<Session::KeptCell> Session::own_cells(const Notebook& file, const std::vector<CellState>& known, bool by_text) {
+  std::vector<KeptCell> own;
+  long after = -1;
+  for (std::size_t k = 0; k < file.cell_count(); ++k) {
+    const Notebook::Json& cell = file.cell(k);
+    const std::string source = file.source(k);
+    const auto match = std::find_if(known.begin(), known.end(),
+                                    [&](const CellState& state) { return is_known(cell, source, state, by_text); });
+    if (match != known.end()) {
+      after = std::max(after, static_cast<long>(match->index));
+      continue;
+    }
+    if (cell.contains("metadata") && cell["metadata"].contains(kPlaceholder)) continue;
+    if (after < 0 && blank(source)) continue;  // Jupyter puts an empty cell into a notebook without cells
+    own.push_back({after, cell});
+    if (own.back().cell.contains("metadata")) own.back().cell["metadata"].erase(kPlace);
+  }
+  return own;
 }
 
 void Session::complete(std::size_t index, const std::string& typed, const Totals& added) {
@@ -638,6 +766,11 @@ void Session::save() {
   save_progress();
 }
 
+void Session::finish() {
+  finishing_ = true;
+  save();
+}
+
 void Session::save_progress() const { store_.save_session(output_, record(cells_, totals_)); }
 
 json Session::record(const Cells& typed, const Totals& totals) const {
@@ -651,7 +784,8 @@ json Session::record(const Cells& typed, const Totals& totals) const {
   for (const KeptCell& entry : kept_) kept.push_back({{"after", entry.after}, {"cell", entry.cell.dump()}});
   return json{{"input", input_.u8string()},
               {"input_hash", input_hash_},
-              {"saved_at", static_cast<std::int64_t>(std::time(nullptr))},
+              {"saved_at", static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::system_clock::now().time_since_epoch()).count())},
               {"cells", cells},
               {"positions", positions},
               {"given", given},
