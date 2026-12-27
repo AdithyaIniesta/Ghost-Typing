@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "dictionary.hpp"
 #include "novel_project.hpp"
 #include "platform.hpp"
 
@@ -28,6 +29,12 @@ int main(int argc, char** argv) {
       {"latex",
        [novel](Project& project, const json& body) {
          return json{{"latex", novel(project).latex_preview(body.at("cell").get<std::size_t>(), body.at("position").get<std::int64_t>())}};
+       }},
+      {"meaning", [](Project&, const json& body) { return meaning_of(body.at("word").get<std::string>()); }},
+      {"space",
+       [novel](Project& project, const json& body) {
+         return novel(project).change_space(body.at("cell").get<std::size_t>(), body.at("position").get<std::int64_t>(),
+                                            body.at("add").get<bool>());
        }},
       {"original", [novel](Project& project, const json&) { return novel(project).original_text(); }},
       {"render", [novel](Project& project, const json&) { return novel(project).render(); }},

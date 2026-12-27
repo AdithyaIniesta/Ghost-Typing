@@ -5,6 +5,11 @@
 
 #include <nlohmann/json.hpp>
 
+// A space the person added where the PDF had two words glued together. It is
+// kept apart from the PDF's own spaces, so it can be taken back, and it doesn't
+// count when chapters are cut into parts: progress stays valid.
+constexpr const char* kAddedSpace = "\xEE\x80\x80";  // U+E000
+
 // The text of a novel as it was found in the PDF.
 struct Run {
   std::string text;
@@ -17,10 +22,12 @@ struct Block {
   Kind kind = Kind::paragraph;
   std::vector<Run> runs;
   bool opening = false;  // the first paragraph of a chapter
+  long entry = -1;       // its place in the book's JSON; -1 is the title
 };
 
 struct Chapter {
   std::string title;  // may be empty
+  std::size_t entry = 0;  // its place in the book's JSON
   std::vector<Block> blocks;
 };
 
@@ -36,6 +43,7 @@ struct Book {
 enum class Style { words, latex };
 
 std::string text_of(const Block& block, Style style);
+std::string with_plain_spaces(std::string text);  // added spaces become normal ones
 
 // About a page of blocks. `text` is what is typed.
 struct PagePart {

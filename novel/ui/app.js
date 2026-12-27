@@ -14,6 +14,7 @@ const load = (address) => new Promise((resolve, reject) => {
   document.head.append(script);
 });
 const readerLoaded = load("/reader.js");
+const dictionaryLoaded = load("/dictionary.js");
 const originalLoaded = readerLoaded.then(() => load("/original.js"));
 
 const inLatex = () => session && session.style === "latex";
@@ -82,7 +83,13 @@ Object.assign(app, {
     $("side").hidden = false;
     originalLoaded.then(() => original.open(session)).catch(() => {});
   },
+  spaceFits: (run) => {
+    const between = (sign) => sign && !/[\s\uD800-\uDFFF]/.test(sign);
+    return !inLatex() && between(run.text[run.at - 1]) && between(run.text[run.at]);
+  },
+  changeSpace: (cell, position, add) => call("space", { cell: cell.index, position, add }),
   moved: (run) => {
+    dictionaryLoaded.then(() => dictionary.close()).catch(() => {});
     if (sideTab === "latex") showLatex(run);
     originalLoaded.then(() => original.follow()).catch(() => {});
   },

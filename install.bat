@@ -61,6 +61,7 @@ copy /y "%SOURCE_DIR%\examples\sample.ipynb" "%INSTALL_DIR%\sample.ipynb" >nul
 copy /y "%SOURCE_DIR%\examples\sample.pdf" "%INSTALL_DIR%\sample.pdf" >nul
 xcopy /e /i /y /q "%SOURCE_DIR%\examples\sample-code" "%INSTALL_DIR%\sample-code" >nul
 xcopy /e /i /y /q "%SOURCE_DIR%\novel\latex" "%INSTALL_DIR%\latex" >nul
+xcopy /e /i /y /q "%SOURCE_DIR%\novel\dictionary" "%INSTALL_DIR%\dictionary" >nul
 copy /y "%SOURCE_DIR%\uninstall.bat" "%INSTALL_DIR%\uninstall.bat" >nul
 
 "%INSTALL_DIR%\ghost_type.exe" --version >nul

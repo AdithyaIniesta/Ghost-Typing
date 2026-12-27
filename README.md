@@ -134,6 +134,10 @@ ghost_novel my_novel.pdf                 asks where to put the new folder
 
 It reads the PDF, finds the chapters, and lets you check the title and author. In **Settings** you can type the LaTeX code itself instead of the words.
 
+Click any word, in the text or on the original page, to see what it means. The dictionary is part of the program and works without internet. Typing on closes it, and so does `Esc`.
+
+Some PDFs glue two words together, such as `stationBaida`. Press **Space twice** at that place to add the missing space. `Backspace` takes it back. Letters of the original are never removed.
+
 Beside your typing is the original page. A yellow highlighter covers each word you finish, the current word is orange, and pages turn by themselves. The arrows let you look at other pages, and **My place** brings you back. The **LaTeX** tab, or `F2`, shows the LaTeX being written.
 
 **Render** makes the book and shows it: A5 pages in EB Garamond, with a title page, contents, drop caps and running titles. It works offline.
@@ -170,4 +174,5 @@ cpp-typing-trainer.html      the earlier browser trainer for C++ files
 - [nlohmann/json](https://github.com/nlohmann/json) and [cpp-httplib](https://github.com/yhirose/cpp-httplib), MIT
 - [PDF.js](https://github.com/mozilla/pdf.js), Apache 2.0
 - Barlow, JetBrains Mono and EB Garamond fonts, SIL Open Font License
+- Dictionary: [WordNet](https://wordnet.princeton.edu) 3.1, WordNet licence in `novel/dictionary`; words it lacks are from Webster's dictionary of 1913, public domain
 - `novel/latex/latex-files.zip`: LaTeX and packages from TeX Live 2023, mostly under the LaTeX Project Public License. The licence of each is in the file itself.

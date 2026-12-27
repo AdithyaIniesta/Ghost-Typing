@@ -28,6 +28,9 @@ class NovelProject : public GroupedProject {
   std::string latex_preview(std::size_t part, std::int64_t position);
   // The words of every part and how far each is typed, for the highlighter.
   nlohmann::json original_text() const;
+  // Adds a space inside a word of a part, or takes an added one away. The
+  // letters of the original always stay. Returns the part's new text.
+  nlohmann::json change_space(std::size_t part, std::int64_t position, bool add);
   // Makes the PDF. Returns {"ok": bool, "file": name, "problem": text}.
   nlohmann::json render();
   std::string rendered_pdf() const;
@@ -44,6 +47,8 @@ class NovelProject : public GroupedProject {
  private:
   bool adopt(const std::filesystem::path& output);
   void look_around();
+  void name_groups();
+  nlohmann::json added_spaces(std::size_t part) const;
   void use_book(const std::string& name);
   Style chosen_style() const;
   void write_document() const;

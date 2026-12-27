@@ -148,6 +148,13 @@ void GroupedProject::load_group(const Group& group) {
   progress_["current"] = group_;
 }
 
+void GroupedProject::change_part(std::size_t part, std::int64_t position) {
+  std::vector<std::string> texts = texts_of(find_group(group_));
+  for (std::size_t i = 0; i < parts_.size() && i < texts.size(); ++i) parts_[i].text = std::move(texts[i]);
+  parts_.at(part).position = position;
+  save();
+}
+
 void GroupedProject::reload_group() {
   if (!group_.empty()) load_group(find_group(group_));
 }

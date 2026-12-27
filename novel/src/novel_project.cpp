@@ -217,9 +217,13 @@ void NovelProject::set_book(const json& value) {
 void NovelProject::use_book(const std::string& name) {
   book_ = std::make_unique<Book>(Book::from_json(store_.read(name)));
   book_name_ = name;
+  name_groups();
+}
+
+void NovelProject::name_groups() {
   groups_.clear();
   for (std::size_t i = 0; i < book_->chapters.size(); ++i) {
-    const std::string& title = book_->chapters[i].title;
+    const std::string title = with_plain_spaces(book_->chapters[i].title);
     groups_.push_back({std::to_string(i), blank(title) ? (book_->chapters.size() == 1 ? "Text" : "Opening pages") : title, true, ""});
   }
 }
@@ -337,12 +341,72 @@ std::string NovelProject::latex_preview(std::size_t part, std::int64_t position)
   return latex_of(open_parts_[part], style_, position);
 }
 
+json NovelProject::added_spaces(std::size_t part) const {
+  json places = json::array();
+  std::int64_t place = 0;
+  for (const Block& block : open_parts_.at(part).blocks) {
+    std::int64_t start = place;
+    for (const Run& run : block.runs) {
+      for (std::size_t at = run.text.find(kAddedSpace); at != std::string::npos; at = run.text.find(kAddedSpace, at + 3))
+        places.push_back(start + utf16_length(run.text.substr(0, at)));
+      start += utf16_length(run.text);
+    }
+    place += utf16_length(text_of(block, Style::words)) + 2;
+  }
+  return places;
+}
+
+json NovelProject::change_space(std::size_t part, std::int64_t position, bool add) {
+  if (!book_ || style_ != Style::words || part >= open_parts_.size()) throw std::runtime_error("A space can't be added here");
+  const Chapter& chapter = book_->chapters.at(std::stoul(group()));
+  json book = store_.read(book_name_);
+  json& entry = book.at("chapters").at(chapter.entry);
+  std::int64_t place = 0;
+  bool changed = false;
+  for (const Block& block : open_parts_[part].blocks) {
+    const std::int64_t length = utf16_length(text_of(block, Style::words));
+    if (position >= place && position < place + length && block.kind != Block::Kind::scene_break) {
+      std::int64_t start = place;
+      for (std::size_t r = 0; r < block.runs.size() && !changed; ++r) {
+        std::string text = block.runs[r].text;
+        const std::int64_t size = utf16_length(text);
+        if (position < start || position >= start + size) {
+          start += size;
+          continue;
+        }
+        const std::size_t at = beginning(text, position - start).size();
+        if (add) text.insert(at, kAddedSpace);
+        else if (text.compare(at, 3, kAddedSpace) == 0) text.erase(at, 3);
+        else break;  // a space of the original stays
+        if (block.entry < 0) entry["title"] = text;
+        else entry["paragraphs"].at(static_cast<std::size_t>(block.entry))["runs"].at(r)["text"] = text;
+        changed = true;
+      }
+      break;
+    }
+    place += length + 2;
+  }
+  if (!changed) throw std::runtime_error("A space can't be changed here");
+  auto next = std::make_unique<Book>(Book::from_json(book));
+  store_.write(book_name_, book);
+  try {
+    write_file_atomically(output_ / kProgressFolder / "book.json", book.dump());
+  } catch (const std::exception&) {
+    // The program's own copy is what counts; this one is for another PC.
+  }
+  book_ = std::move(next);
+  name_groups();
+  change_part(part, position + (add ? 1 : 0));
+  return json{{"source", open_parts_.at(part).text}, {"added", added_spaces(part)}};
+}
+
 json NovelProject::describe() const {
   json result = GroupedProject::describe();
   result["style"] = style_ == Style::latex ? "latex" : "words";
   // Italics are shown while typing, and written as \emph.
   if (style_ == Style::words)
     for (std::size_t i = 0; i < open_parts_.size() && i < result["cells"].size(); ++i) {
+      result["cells"][i]["added"] = added_spaces(i);
       json ranges = json::array();
       std::int64_t place = 0;
       for (const Block& block : open_parts_[i].blocks) {

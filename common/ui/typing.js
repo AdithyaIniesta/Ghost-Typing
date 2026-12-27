@@ -24,6 +24,8 @@ const app = {
   accepts: (letter, wanted) => letter === wanted,   // may a key stand for this character?
   isFilledIn: (letter) => letter < " " || letter > "~", // characters no keyboard has
   filterCells: (cells) => cells,
+  spaceFits: () => false,                           // a missing space may be added here
+  changeSpace: null,                                // (cell, position, add): the cell's new text
   savesAlone: () => false,                          // save in short pauses, without being asked
   copied: () => [],                                 // [start, end] of text that is filled in, not typed
   started: () => {},                                // a notebook, file or chapter was opened
@@ -400,8 +402,40 @@ function fillForward() {
   }
 }
 
+/*
+ * Two words can be glued together in the original. A first Space there is a
+ * typo like any other; a second one says it was meant, and the space is added.
+ * Letters of the original are never removed, and Backspace takes back only a
+ * space that was added.
+ */
+let waitingKeys = null; // keys pressed while the text is being changed
+async function changeSpace(add) {
+  const run = current;
+  const position = add ? run.at : run.at - 1;
+  waitingKeys = [];
+  let changed = null;
+  await attempt(async () => { changed = await app.changeSpace(run.cell, position, add); });
+  const letters = waitingKeys;
+  waitingKeys = null;
+  if (!changed || current !== run) return;
+  Object.assign(run.cell, changed, { position: position + (add ? 1 : 0), linesDone: run.line });
+  run.at = run.cell.position;
+  if (add && run.wrong !== null) run.errors = Math.max(0, run.errors - 1);
+  run.characters = Math.max(0, run.characters + (add ? 1 : -1));
+  const place = $("scroll").scrollTop;
+  carry(run);
+  current = null;
+  openCell(run.cell);
+  $("scroll").scrollTop = place;
+  if (current) keepInView(current.lines[Math.min(current.line, current.lines.length - 1)]);
+  if (current) current.jumped = false;
+  for (const letter of letters) typed(letter);
+}
+
 function typed(letter) {
+  if (waitingKeys) { waitingKeys.push(letter); return; }
   if (!current || busy || closed || dialogOpen() || !$("problem").hidden) return;
+  if (letter === " " && current.refused === current.at && app.spaceFits(current)) { changeSpace(true); return; }
   if (current.wrong !== null) {
     flash();
     return;
@@ -426,6 +460,7 @@ function typed(letter) {
     fillForward();
   } else {
     current.errors += 1;
+    current.refused = letter === " " ? current.at : -1;
     if (settings.typo === "reject") flash();
     else current.wrong = letter;
   }
@@ -451,9 +486,11 @@ function typedTab() {
 }
 
 function erase(wholeWord) {
-  if (!current || busy || closed || !$("problem").hidden) return;
+  if (!current || busy || closed || waitingKeys || !$("problem").hidden) return;
+  if (current.wrong === null && !wholeWord && (current.cell.added || []).includes(current.at - 1)) { changeSpace(false); return; }
   if (current.wrong !== null) {
     current.wrong = null;
+    current.refused = -1;
     afterKey();
     return;
   }
@@ -532,7 +569,9 @@ function drawStatus() {
   $("stat-cell").textContent = `${app.cellName(cell)}/${typingCells.length}`;
   $("stat-wpm").textContent = speed(characters, milliseconds);
   $("stat-accuracy").textContent = accuracy(keys, errors);
-  $("stat-hint").textContent = wrong === null ? "" : "Press Backspace to fix the typo";
+  $("stat-hint").textContent = current.refused === current.at && app.spaceFits(current)
+    ? "Press Space again to add this space, or Backspace"
+    : wrong === null ? "" : "Press Backspace to fix the typo";
 }
 
 // Five characters count as one word. Below two seconds the number means nothing.

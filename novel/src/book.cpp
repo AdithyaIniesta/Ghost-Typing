@@ -26,7 +26,8 @@ std::vector<Letter> letters_of(const std::vector<Run>& runs) {
     for (std::size_t i = 0; i < run.text.size();) {
       const unsigned char lead = static_cast<unsigned char>(run.text[i]);
       const std::size_t length = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
-      letters.push_back({run.text.substr(i, length), run.italic, run.bold});
+      std::string letter = run.text.substr(i, length);
+      letters.push_back({letter == kAddedSpace ? " " : letter, run.italic, run.bold});
       i += length;
     }
   return letters;
@@ -152,20 +153,39 @@ std::string text_of(const Block& block, Style style) {
   if (block.kind == Block::Kind::scene_break) return kSceneBreak;
   std::string text;
   for (const Run& run : block.runs) text += run.text;
+  return with_plain_spaces(text);
+}
+
+std::string with_plain_spaces(std::string text) {
+  for (std::size_t at; (at = text.find(kAddedSpace)) != std::string::npos;) text.replace(at, 3, " ");
   return text;
 }
+
+namespace {
+// Without the spaces that were added.
+std::int64_t length_in_pdf(const Block& block) {
+  std::int64_t length = utf16_length(text_of(block, Style::words));
+  for (const Run& run : block.runs)
+    for (std::size_t at = run.text.find(kAddedSpace); at != std::string::npos; at = run.text.find(kAddedSpace, at + 3)) --length;
+  return length;
+}
+}  // namespace
 
 Book Book::from_json(const json& value) {
   Book book;
   book.title = value.at("title").get<std::string>();
   book.author = value.at("author").get<std::string>();
+  std::size_t chapter_entry = 0;
   for (const json& item : value.at("chapters")) {
     Chapter chapter;
+    chapter.entry = chapter_entry++;
     chapter.title = item.at("title").get<std::string>();
     if (!blank(chapter.title)) chapter.blocks.push_back({Block::Kind::title, {{chapter.title, false, false}}, false});
     bool opening = true;
+    long block_entry = 0;
     for (const json& entry : item.at("paragraphs")) {
       Block block;
+      block.entry = block_entry++;
       if (entry.value("break", false)) {
         block.kind = Block::Kind::scene_break;
       } else {
@@ -194,7 +214,7 @@ std::vector<PagePart> cut_chapter(const Chapter& chapter, Style style) {
   std::int64_t length = 0;
   for (const Block& block : chapter.blocks) {
     part.blocks.push_back(block);
-    length += utf16_length(text_of(block, Style::words));
+    length += length_in_pdf(block);
     if (length >= kPartLength) {
       finish();
       length = 0;

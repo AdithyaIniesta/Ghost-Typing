@@ -66,6 +66,8 @@ class GroupedProject : public Project {
   std::string state_of(const Group& group) const;
   Parts parts_with_progress(const Group& group);
   void reload_group();
+  // The texts of the open group changed slightly. Keeps the progress and saves.
+  void change_part(std::size_t part, std::int64_t position);
 
   std::filesystem::path input_;
   std::filesystem::path output_;

@@ -21,7 +21,7 @@ if exist "%INSTALL_DIR%\ghost_type.exe" goto :running
 :files
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); $p=[string]$k.GetValue('Path','','DoNotExpandEnvironmentNames'); $n=(($p -split ';') | Where-Object { $_ -and $_ -ne $env:INSTALL_DIR }) -join ';'; if ($n -ne $p) { $k.SetValue('Path',$n,'ExpandString') }; foreach ($n in 'Ghost Type','Ghost Code','Ghost Novel') { foreach ($f in 'Desktop','Programs') { $l=Join-Path ([Environment]::GetFolderPath($f)) ($n+'.lnk'); if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l } } }"
 reg delete HKCU\Environment /v GHOST_TYPE_HOME /f >nul 2>nul
-for %%F in (toolchain latex data data-code data-novel sample-code) do if exist "%INSTALL_DIR%\%%F" rmdir /s /q "%INSTALL_DIR%\%%F"
+for %%F in (toolchain latex dictionary data data-code data-novel sample-code) do if exist "%INSTALL_DIR%\%%F" rmdir /s /q "%INSTALL_DIR%\%%F"
 if exist "%INSTALL_DIR%\toolchain.zip" del "%INSTALL_DIR%\toolchain.zip"
 if exist "%INSTALL_DIR%\sample.ipynb" del "%INSTALL_DIR%\sample.ipynb"
 if exist "%INSTALL_DIR%\sample.pdf" del "%INSTALL_DIR%\sample.pdf"

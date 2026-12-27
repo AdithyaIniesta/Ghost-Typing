@@ -216,6 +216,7 @@ const original = (() => {
     for (const cell of typingCells) {
       const part = parts[cell.index];
       if (!part) continue;
+      if (!latex && part.text !== cell.source) Object.assign(part, { text: cell.source, words: null }); // a space was added
       const position = current && current.cell === cell ? current.at : cell.position || 0;
       part.typed = cell.status === "typed" ? part.count : Math.min(part.count, typedLetters(cell.source.slice(0, position), latex));
     }
@@ -382,6 +383,41 @@ const original = (() => {
   $("original-before").onclick = () => leaf(-1);
   $("original-after").onclick = () => leaf(1);
   $("original-place").onclick = () => { looking = false; follow(true); focusKeys(); };
+
+  /** The word at a point of the page, and its box on the screen. */
+  function wordAt(event) {
+    if (!view || !letters) return null;
+    const sheet = $("original-sheet").getBoundingClientRect();
+    const [x, y] = view.convertToPdfPoint(event.clientX - sheet.left, event.clientY - sheet.top);
+    const onLine = letters.pieces.filter((piece) => piece.page === shown && y > piece.y - piece.size * 0.3 && y < piece.y + piece.size * 0.9)
+      .sort((a, b) => a.x - b.x);
+    // The signs of the line with their places. Pieces that touch belong together.
+    const signs = [];
+    let before = null;
+    for (const piece of onLine) {
+      if (before && piece.x - (before.x + before.width) > piece.size * 0.12) signs.push({ sign: " " });
+      const text = piece.cap ? piece.text.slice(piece.cap.text.length) : piece.text;
+      const shift = piece.cap ? piece.cap.text.length : 0;
+      if (shift) signs.push({ sign: piece.cap.text, from: piece.cap.x, to: piece.cap.x + piece.cap.width, piece });
+      for (let i = 0; i < text.length; i += 1) signs.push({ sign: text[i], from: along(piece, shift + i), to: along(piece, shift + i + 1), piece });
+      before = piece;
+    }
+    const isPart = (entry) => entry && /[\p{L}\p{M}\p{N}'\u2019\u2010-]/u.test(entry.sign);
+    let first = signs.findIndex((entry) => entry.piece && x >= entry.from && x <= entry.to);
+    if (first < 0 || !isPart(signs[first])) return null;
+    let last = first;
+    while (isPart(signs[first - 1])) first -= 1;
+    while (isPart(signs[last + 1])) last += 1;
+    const piece = signs[first].piece;
+    const [a, b, c, d] = view.convertToViewportRectangle([signs[first].from, piece.y - piece.size * 0.24, signs[last].to, piece.y + piece.size * 0.8]);
+    const word = signs.slice(first, last + 1).map((entry) => entry.sign).join("");
+    return { word, box: { left: sheet.left + Math.min(a, c), right: sheet.left + Math.max(a, c), top: sheet.top + Math.min(b, d), bottom: sheet.top + Math.max(b, d) } };
+  }
+  $("original-sheet").addEventListener("click", (event) => {
+    const found = wordAt(event);
+    dictionaryLoaded.then(() => (found ? dictionary.show(found.word, found.box) : dictionary.close())).catch(() => {});
+    focusKeys();
+  });
 
   let resized = 0;
   new ResizeObserver(() => {
