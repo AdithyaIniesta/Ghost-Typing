@@ -24,6 +24,8 @@ std::string choose_new_file(const std::string& title, const FileKind& kind, cons
 std::string choose_folder(const std::string& title);
 
 void open_window(const std::string& url);
+// Starts Edge, or Chrome without Edge, with these arguments. False if there is neither.
+bool start_browser(const std::vector<std::string>& arguments);
 void show_in_folder(const std::filesystem::path& file);
 std::string random_token();
 

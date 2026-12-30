@@ -246,19 +246,25 @@ int run_hidden(const fs::path& program, const std::vector<std::string>& argument
   return in_time ? static_cast<int>(code) : -1;
 }
 
-void open_window(const std::string& url) {
-  const std::wstring address = widen(url);
-  const std::wstring as_app = L"--app=\"" + address + L"\"";
-  // A window without tabs or address bar looks like a desktop program.
+bool start_browser(const std::vector<std::string>& arguments) {
+  std::wstring all;
+  for (const std::string& argument : arguments) all += (all.empty() ? L"\"" : L" \"") + widen(argument) + L"\"";
   for (const wchar_t* browser : {L"msedge.exe", L"chrome.exe", L"brave.exe"}) {
     SHELLEXECUTEINFOW request{};
     request.cbSize = sizeof(request);
     request.fMask = SEE_MASK_FLAG_NO_UI;
     request.lpFile = browser;
-    request.lpParameters = as_app.c_str();
+    request.lpParameters = all.c_str();
     request.nShow = SW_SHOWNORMAL;
-    if (ShellExecuteExW(&request)) return;
+    if (ShellExecuteExW(&request)) return true;
   }
+  return false;
+}
+
+void open_window(const std::string& url) {
+  const std::wstring address = widen(url);
+  // A window without tabs or address bar looks like a desktop program.
+  if (start_browser({"--app=" + url})) return;
   if (!launched(ShellExecuteW(nullptr, L"open", address.c_str(), nullptr, nullptr, SW_SHOWNORMAL)))
     show_error("Ghost Type", "No browser could be opened. Open this address yourself: " + url);
 }
@@ -310,6 +316,13 @@ int run_hidden(const fs::path& program, const std::vector<std::string>& argument
   return status == -1 ? -1 : (status >> 8) & 0xFF;
 }
 
+bool start_browser(const std::vector<std::string>& arguments) {
+  const char* browser = std::getenv("BROWSER");
+  if (!browser) return false;
+  std::string command = std::string("'") + browser + "'";
+  for (const std::string& argument : arguments) command += " '" + argument + "'";
+  return std::system((command + " >/dev/null 2>&1 &").c_str()) == 0;
+}
 void open_window(const std::string& url) { std::cout << "Open " << url << std::endl; }
 void show_in_folder(const fs::path& file) { std::cout << file.u8string() << std::endl; }
 

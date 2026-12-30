@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title Ghost Type, Code and Novel installer
+title Ghost Type, Code, Novel and Grab installer
 
 rem ---------------------------------------------------------------------------
-rem Double-click this file. It builds Ghost Type, Ghost Code and Ghost Novel and
-rem installs them for your Windows user. No administrator rights are needed.
+rem Double-click this file. It builds Ghost Type, Ghost Code, Ghost Novel and
+rem Ghost Grab and installs them for your Windows user. No administrator rights are needed.
 rem
 rem It uses Visual Studio or MinGW if you have them. If not, it downloads a
 rem portable compiler (GCC, CMake and Ninja in one zip, checked by SHA-256).
@@ -27,8 +27,8 @@ set "QUIET="
 if /i "%~1"=="/quiet" set "QUIET=1"
 
 echo.
-echo  Ghost Type, Ghost Code and Ghost Novel
-echo  --------------------------------------
+echo  Ghost Type, Ghost Code, Ghost Novel and Ghost Grab
+echo  --------------------------------------------------
 echo.
 
 if not exist "%SOURCE_DIR%\CMakeLists.txt" goto :not_extracted
@@ -57,6 +57,8 @@ copy /y "%BUILT_DIR%\ghost_code.exe" "%INSTALL_DIR%\ghost_code.exe" >nul
 if errorlevel 1 goto :copy_failed
 copy /y "%BUILT_DIR%\ghost_novel.exe" "%INSTALL_DIR%\ghost_novel.exe" >nul
 if errorlevel 1 goto :copy_failed
+copy /y "%BUILT_DIR%\ghost_grab.exe" "%INSTALL_DIR%\ghost_grab.exe" >nul
+if errorlevel 1 goto :copy_failed
 copy /y "%SOURCE_DIR%\examples\sample.ipynb" "%INSTALL_DIR%\sample.ipynb" >nul
 copy /y "%SOURCE_DIR%\examples\sample.pdf" "%INSTALL_DIR%\sample.pdf" >nul
 xcopy /e /i /y /q "%SOURCE_DIR%\examples\sample-code" "%INSTALL_DIR%\sample-code" >nul
@@ -70,17 +72,20 @@ if errorlevel 1 goto :does_not_run
 if errorlevel 1 goto :does_not_run
 "%INSTALL_DIR%\ghost_novel.exe" --version >nul
 if errorlevel 1 goto :does_not_run
+"%INSTALL_DIR%\ghost_grab.exe" --version >nul
+if errorlevel 1 goto :does_not_run
 call :get_engine
 
 call :add_to_path
 call :make_shortcuts
 
 echo.
-echo  Done. Three programs are installed:
+echo  Done. Four programs are installed:
 echo.
 echo    Ghost Type    Jupyter notebooks       ghost_type my_notebook.ipynb
 echo    Ghost Code    folders of code         ghost_code C:\code\ORB_SLAM3
 echo    Ghost Novel   PDF novels to LaTeX     ghost_novel my_novel.pdf
+echo    Ghost Grab    code from AI Mode       ghost_grab my_code.py
 echo.
 echo    Start them from the desktop or the Start menu, or in a new terminal.
 echo.
@@ -129,7 +134,7 @@ call :clean_build
 if errorlevel 1 goto :build_msvc_failed
 "%CMAKE_EXE%" --build "%BUILD_DIR%" --config Release --parallel >>"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 goto :build_msvc_failed
-if exist "%BUILD_DIR%\Release\ghost_novel.exe" set "BUILT_DIR=%BUILD_DIR%\Release"
+if exist "%BUILD_DIR%\Release\ghost_grab.exe" set "BUILT_DIR=%BUILD_DIR%\Release"
 exit /b 0
 :build_msvc_failed
 echo        That didn't work with Visual Studio. Trying another compiler.
@@ -144,7 +149,7 @@ call :clean_build
 if errorlevel 1 goto :build_mingw_failed
 "%CMAKE_EXE%" --build "%BUILD_DIR%" --parallel 4 >>"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 goto :build_mingw_failed
-if exist "%BUILD_DIR%\ghost_novel.exe" set "BUILT_DIR=%BUILD_DIR%"
+if exist "%BUILD_DIR%\ghost_grab.exe" set "BUILT_DIR=%BUILD_DIR%"
 exit /b 0
 :build_mingw_failed
 echo        That didn't work with the installed MinGW. Trying another compiler.
@@ -160,7 +165,7 @@ set "PATH=%TOOL_BIN%;%PATH%"
 if errorlevel 1 exit /b 0
 "%TOOL_BIN%\cmake.exe" --build "%BUILD_DIR%" >>"%BUILD_ROOT%\install.log" 2>&1
 if errorlevel 1 exit /b 0
-if exist "%BUILD_DIR%\ghost_novel.exe" set "BUILT_DIR=%BUILD_DIR%"
+if exist "%BUILD_DIR%\ghost_grab.exe" set "BUILT_DIR=%BUILD_DIR%"
 exit /b 0
 
 :clean_build
@@ -231,7 +236,7 @@ setx GHOST_TYPE_HOME "%INSTALL_DIR%" >nul
 exit /b 0
 
 :make_shortcuts
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; foreach ($p in @('Ghost Type','ghost_type'),@('Ghost Code','ghost_code'),@('Ghost Novel','ghost_novel')) { foreach ($f in 'Desktop','Programs') { $l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($f)) ($p[0]+'.lnk'))); $l.TargetPath=Join-Path $env:INSTALL_DIR ($p[1]+'.exe'); $l.WorkingDirectory=$env:INSTALL_DIR; $l.Save() } }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; foreach ($p in @('Ghost Type','ghost_type'),@('Ghost Code','ghost_code'),@('Ghost Novel','ghost_novel'),@('Ghost Grab','ghost_grab')) { foreach ($f in 'Desktop','Programs') { $l=$s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($f)) ($p[0]+'.lnk'))); $l.TargetPath=Join-Path $env:INSTALL_DIR ($p[1]+'.exe'); $l.WorkingDirectory=$env:INSTALL_DIR; $l.Save() } }"
 if errorlevel 1 echo        Note: The shortcuts couldn't be made. Start the programs from "%INSTALL_DIR%".
 exit /b 0
 

@@ -1,4 +1,4 @@
-# Ghost Type, Ghost Code and Ghost Novel
+# Ghost Type, Ghost Code, Ghost Novel and Ghost Grab
 
 Three separate Windows programs for building muscle memory. Each shows text in grey, and you type over it. Only what you typed is saved, in a new place. The originals are never changed.
 
@@ -8,6 +8,8 @@ Three separate Windows programs for building muscle memory. Each shows text in g
 | **Ghost Code** | a folder of code, such as ORB-SLAM3 | a second folder with the same files, empty at first |
 | **Ghost Novel** | a novel as a PDF | a LaTeX document, and a finished book when you press **Render** |
 
+**Ghost Grab** is a separate helper: it gets code out of Google's AI Mode with the right indentation. See [below](#ghost-grab).
+
 They are written in C++17. Their windows are HTML pages that the programs serve only to your own PC.
 
 ## Install (Windows 10 or 11)
@@ -16,7 +18,7 @@ They are written in C++17. Their windows are HTML pages that the programs serve 
 2. Right-click the zip and choose **Extract All**.
 3. Double-click **`install.bat`** in the extracted folder.
 
-It builds all three, adds them to your `PATH`, and makes desktop and Start menu shortcuts. No administrator rights are needed. To update, close the programs and do the same again. Your settings and progress are kept.
+It builds all four, adds them to your `PATH`, and makes desktop and Start menu shortcuts. No administrator rights are needed. To update, close the programs and do the same again. Your settings and progress are kept.
 
 It uses Visual Studio C++ tools or MinGW with CMake if you have them. If not, it downloads a portable compiler (264 MB, about 1 GB unpacked) into `%LOCALAPPDATA%\ghost_type\toolchain`. You can delete that folder after installing. It also downloads the LaTeX engine for Ghost Novel (20 MB).
 
@@ -26,7 +28,20 @@ Windows may show a SmartScreen warning because the file came from the internet. 
 
 To remove everything, run `uninstall.bat`. What you typed stays.
 
-## Keys, in all three
+## Ghost Grab
+
+1. Write what you need and press **Ask AI Mode**. It opens in its own Edge window, and rules for numbering the lines are added to your question.
+2. When the answer is finished, press **Grab code**. For long code, press **Next part**, press `Enter` in AI Mode, and grab again.
+3. If lines are missing or an indentation is wrong, it says which. **Write the repair request** asks AI Mode for just those lines.
+4. **Save file**.
+
+If your office blocks the connection to Edge, switch on **Take whatever I copy**: press `Ctrl+A` and `Ctrl+C` in your normal browser, without pasting.
+
+**Without installing anything:** open `ghost_grab.html` in a browser. It does the same with copy and paste, works offline, and is one file.
+
+Every line is asked for as `line number | indentation level | code`, so a level is always 4 spaces. Ghost Grab never sends anything to Google by itself except the question you press **Ask AI Mode** for.
+
+## Keys, in the three typing programs
 
 | Key | What it does |
 | --- | --- |

@@ -6,7 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
-// Files and text helpers shared by the three programs.
+// Files and text helpers shared by the programs.
 
 std::string read_file(const std::filesystem::path& path);
 

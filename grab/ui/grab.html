@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Grab</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/grab.css">
+</head>
+<body>
+<main id="grab">
+  <section id="steps">
+    <h1>Ghost Grab</h1>
+
+    <h2><label for="wish">1. Ask</label></h2>
+    <textarea id="wish" rows="4" spellcheck="false" placeholder="A Python class that reads a camera and saves every frame"></textarea>
+    <div class="row">
+      <select id="language" aria-label="Language">
+        <option value="python">Python</option>
+        <option value="cpp">C++</option>
+        <option value="">Other</option>
+      </select>
+      <label>Lines per answer <input id="size" type="number" min="10" max="200" step="5" value="40"></label>
+    </div>
+    <div class="buttons">
+      <button id="ask" class="primary">Ask AI Mode</button>
+      <button id="copy-question">Copy question</button>
+    </div>
+    <button id="again" class="link">My code is already there, without line marks</button>
+
+    <h2>2. Collect</h2>
+    <div class="program-only">
+      <div class="buttons">
+        <button id="read" class="primary">Grab code</button>
+        <button id="next">Next part</button>
+      </div>
+      <label class="switch"><input id="watch" type="checkbox"><span>Take whatever I copy, without pasting</span></label>
+    </div>
+    <div class="page-only">
+      <div id="paste" tabindex="0" role="button">Press <kbd>Ctrl+V</kbd> here after copying the answer</div>
+      <div class="buttons"><button id="copy-next">Copy the word "next"</button></div>
+    </div>
+
+    <h2>3. Save</h2>
+    <div class="buttons">
+      <button id="save" class="primary" disabled>Save file</button>
+      <button id="save-as" class="program-only" disabled>Save as</button>
+      <button id="copy-code" disabled>Copy clean code</button>
+    </div>
+    <p id="saved" hidden></p>
+  </section>
+
+  <section id="result">
+    <header>
+      <p id="verdict" role="status">No code yet</p>
+      <button id="undo" disabled>Undo</button>
+      <button id="clear" disabled>Clear</button>
+    </header>
+    <div id="problems" hidden>
+      <ul id="problem-list"></ul>
+      <div class="buttons">
+        <button id="fix" class="primary"></button>
+        <button id="braces" hidden>Indent from the braces</button>
+      </div>
+    </div>
+    <div id="blocks" hidden><p>Code blocks found. Choose what belongs together.</p><div id="block-list"></div></div>
+    <div id="shift" hidden>
+      <span id="chosen"></span>
+      <button id="left">Indent less</button>
+      <button id="right">Indent more</button>
+      <button id="none" class="link">Done</button>
+    </div>
+    <div id="sheet" tabindex="0" aria-label="Clean code"></div>
+  </section>
+</main>
+<div id="message" role="alert"></div>
+<script src="/segments.js"></script>
+<script src="/clean.js"></script>
+<script src="/grab.js"></script>
+</body>
+</html>
